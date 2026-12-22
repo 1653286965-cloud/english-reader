@@ -94,7 +94,7 @@ DeepSeek API Key 只能作为 Cloudflare Secret 保存，绝不能写入本仓�
    npm run worker:deploy
    ```
 
-6. 将部署输出的 `https://……workers.dev` 地址写进应用设置页的“Cloudflare Worker 地址”，再填入你刚才设置的“访问口令”。也可以把它作为公开的 GitHub Actions 仓库变量 `WORKER_URL`，或写进不保密的 `.env.production`。
+6. 本项目的 Worker 已部署到 `https://english-reader-relay.reader1653286965.workers.dev`，并已设为 GitHub Actions 的公开变量 `WORKER_URL`。应用设置页会自动预填这个地址，你只需要填入刚才设置的“访问口令”。
 
 Worker 默认限制：
 
@@ -124,6 +124,10 @@ npm run worker:dev
 公开地址：
 
 <https://1653286965-cloud.github.io/english-reader/>
+
+Cloudflare Worker（需先配置下述两个 Secret 才能调用 DeepSeek）：
+
+<https://english-reader-relay.reader1653286965.workers.dev/health>
 
 首次启用时，在 GitHub 仓库的 **Settings → Pages → Build and deployment** 将 Source 设为 **GitHub Actions**。可选地在 **Settings → Secrets and variables → Actions → Variables** 添加 `WORKER_URL`，让新设备打开应用时就预填 Worker 地址；访问口令仍然只在本机填写。
 
