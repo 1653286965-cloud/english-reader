@@ -6,11 +6,30 @@ import {
 } from './backup'
 
 describe('versioned backups', () => {
-  it('accepts a complete v1 backup', () => {
+  it('accepts a complete current backup including reading annotations', () => {
     const backup = createEmptyBackup('2026-12-22T08:00:00.000Z')
 
+    expect(backup.schemaVersion).toBe(2)
     expect(backup.schemaVersion).toBe(BACKUP_SCHEMA_VERSION)
+    expect(backup.data.annotations).toEqual([])
     expect(validateBackup(backup)).toEqual({ ok: true, backup })
+  })
+
+  it('migrates an older v1 backup by adding an empty annotation collection', () => {
+    const legacy = createEmptyBackup('2026-12-20T08:00:00.000Z') as unknown as {
+      schemaVersion: number
+      data: Record<string, unknown>
+    }
+    legacy.schemaVersion = 1
+    delete legacy.data.annotations
+
+    expect(validateBackup(legacy)).toMatchObject({
+      ok: true,
+      backup: {
+        schemaVersion: 2,
+        data: { annotations: [] }
+      }
+    })
   })
 
   it('rejects a backup from an unsupported schema version', () => {
@@ -50,5 +69,26 @@ describe('versioned backups', () => {
     const serialized = JSON.stringify(backup)
 
     expect(serialized).not.toMatch(/passcode|accessPasscode|apiKey|deepseek/i)
+  })
+
+  it('rejects malformed annotation coordinates or empty sticky text', () => {
+    const backup = createEmptyBackup()
+    backup.data.annotations.push({
+      id: 'bad-annotation',
+      articleId: 'a1',
+      paragraphIndex: 0,
+      type: 'sticky',
+      x: 1.5,
+      y: 0.4,
+      color: 'amber',
+      text: '',
+      createdAt: '2026-12-22T08:00:00.000Z',
+      updatedAt: '2026-12-22T08:00:00.000Z'
+    })
+
+    expect(validateBackup(backup)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('圈画标注')
+    })
   })
 })

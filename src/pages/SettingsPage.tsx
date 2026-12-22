@@ -29,7 +29,8 @@ import { useApp } from '../context/AppContext'
 import { validateBackup } from '../lib/backup'
 import {
   exportLocalBackup,
-  importLocalBackup
+  importLocalBackup,
+  listAnnotations
 } from '../lib/db'
 import type { DisplayMode } from '../types'
 
@@ -68,6 +69,7 @@ export function SettingsPage() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [online, setOnline] = useState(navigator.onLine)
   const [storageUsage, setStorageUsage] = useState('')
+  const [annotationCount, setAnnotationCount] = useState(0)
   const [persisted, setPersisted] = useState<boolean | null>(null)
   const [importError, setImportError] = useState('')
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
@@ -112,6 +114,9 @@ export function SettingsPage() {
       if (estimate.usage) setStorageUsage(`${(estimate.usage / 1024 / 1024).toFixed(1)} MB`)
     })
     navigator.storage?.persisted?.().then(setPersisted).catch(() => setPersisted(null))
+    listAnnotations()
+      .then((items) => setAnnotationCount(items.length))
+      .catch(() => setAnnotationCount(0))
     const capturePrompt = (event: Event) => {
       event.preventDefault()
       setInstallPrompt(event as BeforeInstallPromptEvent)
@@ -403,7 +408,7 @@ export function SettingsPage() {
               </span>
               <div>
                 <h2>完整备份与恢复</h2>
-                <p>导出版本化 JSON，包含文章、进度、收藏、生词、笔记和译文缓存。</p>
+                <p>导出版本化 JSON，包含文章、进度、收藏、生词、笔记、圈画标注和译文缓存。</p>
               </div>
               <span className="data-size-badge">
                 {storageUsage ? `本机约 ${storageUsage}` : `${importedArticles.length} 篇个人导入`}
@@ -421,6 +426,10 @@ export function SettingsPage() {
               <div>
                 <strong>{notes.length}</strong>
                 <span>笔记</span>
+              </div>
+              <div>
+                <strong>{annotationCount}</strong>
+                <span>圈画标注</span>
               </div>
               <div>
                 <strong>{importedArticles.length}</strong>

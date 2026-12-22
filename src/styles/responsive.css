@@ -487,9 +487,34 @@
     opacity: 0.78;
   }
 
-  .reader-paragraph__original > p {
+  .reader-paragraph__text > p {
     font-size: 18.5px;
     line-height: 1.85;
+  }
+
+  .annotation-toolbar__inner {
+    gap: 8px;
+    padding: 7px 10px;
+  }
+
+  .annotation-tool-group button span {
+    display: none;
+  }
+
+  .annotation-tool-group button {
+    min-width: 40px;
+    justify-content: center;
+    padding: 0 9px;
+  }
+
+  .annotation-composer {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    padding: 18px 18px max(18px, env(safe-area-inset-bottom));
+    border-radius: 24px 24px 0 0;
+    animation-name: sheet-in;
   }
 
   .reader-translation {
@@ -628,6 +653,11 @@
     width: 48px;
     height: 48px;
     flex-basis: 48px;
+  }
+
+  .annotation-tool-group button,
+  .annotation-toolbar__actions button {
+    min-height: 48px;
   }
 }
 

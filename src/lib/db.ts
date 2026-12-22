@@ -1,5 +1,6 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type {
+  AnnotationRecord,
   Article,
   BackupPayload,
   FavoriteRecord,
@@ -13,7 +14,7 @@ import { createEmptyBackup, validateBackup } from './backup'
 import { normalizeWord } from './text'
 
 const DATABASE_NAME = 'english-reader'
-const DATABASE_VERSION = 1
+const DATABASE_VERSION = 2
 
 interface StoredSetting {
   key: string
@@ -51,6 +52,11 @@ interface EnglishReaderDB extends DBSchema {
     value: TranslationRecord
     indexes: { 'by-article': string }
   }
+  annotations: {
+    key: string
+    value: AnnotationRecord
+    indexes: { 'by-article': string }
+  }
   settings: {
     key: string
     value: StoredSetting
@@ -70,22 +76,30 @@ const DEFAULT_SETTINGS: ReaderSettings = {
 export function getDatabase(): Promise<IDBPDatabase<EnglishReaderDB>> {
   if (!databasePromise) {
     databasePromise = openDB<EnglishReaderDB>(DATABASE_NAME, DATABASE_VERSION, {
-      upgrade(database) {
-        database.createObjectStore('articles', { keyPath: 'id' })
-        database.createObjectStore('progress', { keyPath: 'articleId' })
-        database.createObjectStore('favorites', { keyPath: 'articleId' })
-        database.createObjectStore('vocabulary', { keyPath: 'id' })
-        database.createObjectStore('lookups', { keyPath: 'id' })
+      upgrade(database, oldVersion) {
+        if (oldVersion < 1) {
+          database.createObjectStore('articles', { keyPath: 'id' })
+          database.createObjectStore('progress', { keyPath: 'articleId' })
+          database.createObjectStore('favorites', { keyPath: 'articleId' })
+          database.createObjectStore('vocabulary', { keyPath: 'id' })
+          database.createObjectStore('lookups', { keyPath: 'id' })
 
-        const notes = database.createObjectStore('notes', { keyPath: 'id' })
-        notes.createIndex('by-article', 'articleId')
+          const notes = database.createObjectStore('notes', { keyPath: 'id' })
+          notes.createIndex('by-article', 'articleId')
 
-        const translations = database.createObjectStore('translations', {
-          keyPath: ['articleId', 'paragraphIndex']
-        })
-        translations.createIndex('by-article', 'articleId')
+          const translations = database.createObjectStore('translations', {
+            keyPath: ['articleId', 'paragraphIndex']
+          })
+          translations.createIndex('by-article', 'articleId')
 
-        database.createObjectStore('settings', { keyPath: 'key' })
+          database.createObjectStore('settings', { keyPath: 'key' })
+        }
+        if (oldVersion < 2) {
+          const annotations = database.createObjectStore('annotations', {
+            keyPath: 'id'
+          })
+          annotations.createIndex('by-article', 'articleId')
+        }
       }
     })
   }
@@ -262,6 +276,26 @@ export async function deleteNote(id: string): Promise<void> {
   await database.delete('notes', id)
 }
 
+export async function saveAnnotation(annotation: AnnotationRecord): Promise<void> {
+  const database = await getDatabase()
+  await database.put('annotations', annotation)
+}
+
+export async function listAnnotations(
+  articleId?: string
+): Promise<AnnotationRecord[]> {
+  const database = await getDatabase()
+  const annotations = articleId
+    ? await database.getAllFromIndex('annotations', 'by-article', articleId)
+    : await database.getAll('annotations')
+  return annotations.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+export async function deleteAnnotation(id: string): Promise<void> {
+  const database = await getDatabase()
+  await database.delete('annotations', id)
+}
+
 export async function getReaderSettings(): Promise<ReaderSettings> {
   const database = await getDatabase()
   const stored = await database.get('settings', 'reader')
@@ -277,7 +311,7 @@ export async function exportLocalBackup(
   exportedAt = new Date().toISOString()
 ): Promise<BackupPayload> {
   const database = await getDatabase()
-  const [articles, progress, favorites, vocabulary, lookups, notes, translations] =
+  const [articles, progress, favorites, vocabulary, lookups, notes, translations, annotations] =
     await Promise.all([
       database.getAll('articles'),
       database.getAll('progress'),
@@ -285,7 +319,8 @@ export async function exportLocalBackup(
       database.getAll('vocabulary'),
       database.getAll('lookups'),
       database.getAll('notes'),
-      database.getAll('translations')
+      database.getAll('translations'),
+      database.getAll('annotations')
     ])
 
   return {
@@ -297,7 +332,8 @@ export async function exportLocalBackup(
       vocabulary,
       lookups,
       notes,
-      translations
+      translations,
+      annotations
     }
   }
 }
@@ -315,7 +351,8 @@ export async function importLocalBackup(raw: unknown): Promise<BackupPayload> {
     'vocabulary',
     'lookups',
     'notes',
-    'translations'
+    'translations',
+    'annotations'
   ] as const
   const transaction = database.transaction(dataStores, 'readwrite')
 
@@ -330,6 +367,9 @@ export async function importLocalBackup(raw: unknown): Promise<BackupPayload> {
   for (const item of data.notes) await transaction.objectStore('notes').put(item)
   for (const item of data.translations) {
     await transaction.objectStore('translations').put(item)
+  }
+  for (const item of data.annotations) {
+    await transaction.objectStore('annotations').put(item)
   }
   await transaction.done
 

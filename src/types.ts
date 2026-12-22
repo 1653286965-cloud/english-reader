@@ -126,6 +126,41 @@ export interface TranslationRecord {
   createdAt: string
 }
 
+export type AnnotationColor = 'coral' | 'blue' | 'green' | 'amber'
+export type AnnotationTool = 'pen' | 'marker'
+
+export interface AnnotationPoint {
+  x: number
+  y: number
+}
+
+export interface StrokeAnnotation {
+  id: string
+  articleId: string
+  paragraphIndex: number
+  type: 'stroke'
+  tool: AnnotationTool
+  color: AnnotationColor
+  points: AnnotationPoint[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StickyAnnotation {
+  id: string
+  articleId: string
+  paragraphIndex: number
+  type: 'sticky'
+  x: number
+  y: number
+  color: AnnotationColor
+  text: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type AnnotationRecord = StrokeAnnotation | StickyAnnotation
+
 export interface DictionaryEntry {
   word: string
   phonetic?: string
@@ -145,7 +180,7 @@ export interface ContextualExplanation {
 }
 
 export interface BackupPayload {
-  schemaVersion: 1
+  schemaVersion: 2
   app: 'english-reader'
   exportedAt: string
   data: {
@@ -156,6 +191,7 @@ export interface BackupPayload {
     lookups: LookupRecord[]
     notes: NoteRecord[]
     translations: TranslationRecord[]
+    annotations: AnnotationRecord[]
   }
 }
 

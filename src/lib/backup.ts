@@ -1,6 +1,6 @@
-import type { BackupPayload } from '../types'
+import type { AnnotationRecord, BackupPayload } from '../types'
 
-export const BACKUP_SCHEMA_VERSION = 1 as const
+export const BACKUP_SCHEMA_VERSION = 2 as const
 
 export function createEmptyBackup(
   exportedAt = new Date().toISOString()
@@ -16,7 +16,8 @@ export function createEmptyBackup(
       vocabulary: [],
       lookups: [],
       notes: [],
-      translations: []
+      translations: [],
+      annotations: []
     }
   }
 }
@@ -31,7 +32,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function validateBackup(raw: unknown): ValidationResult {
   if (!isRecord(raw)) return { ok: false, error: '备份文件格式不正确。' }
-  if (raw.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== BACKUP_SCHEMA_VERSION) {
     return { ok: false, error: '备份版本不受支持，请使用当前版本导出的文件。' }
   }
   if (raw.app !== 'english-reader' || typeof raw.exportedAt !== 'string') {
@@ -91,5 +92,92 @@ export function validateBackup(raw: unknown): ValidationResult {
     }
   }
 
-  return { ok: true, backup: raw as unknown as BackupPayload }
+  const rawAnnotations = raw.schemaVersion === 1 ? [] : raw.data.annotations
+  if (!Array.isArray(rawAnnotations)) {
+    return { ok: false, error: '备份中的圈画标注字段缺失或格式不正确。' }
+  }
+  const validColors = new Set(['coral', 'blue', 'green', 'amber'])
+  for (const annotation of rawAnnotations) {
+    if (!isRecord(annotation)) {
+      return { ok: false, error: '备份中的圈画标注格式不正确，已停止恢复。' }
+    }
+    const validBase =
+      typeof annotation.id === 'string' &&
+      Boolean(annotation.id.trim()) &&
+      typeof annotation.articleId === 'string' &&
+      Boolean(annotation.articleId.trim()) &&
+      Number.isInteger(annotation.paragraphIndex) &&
+      Number(annotation.paragraphIndex) >= 0 &&
+      typeof annotation.color === 'string' &&
+      validColors.has(annotation.color) &&
+      typeof annotation.createdAt === 'string' &&
+      Boolean(annotation.createdAt) &&
+      typeof annotation.updatedAt === 'string' &&
+      Boolean(annotation.updatedAt)
+    if (!validBase) {
+      return { ok: false, error: '备份中的圈画标注格式不正确，已停止恢复。' }
+    }
+    if (annotation.type === 'stroke') {
+      const pointsValid =
+        Array.isArray(annotation.points) &&
+        annotation.points.length >= 2 &&
+        annotation.points.every(
+          (point) =>
+            isRecord(point) &&
+            typeof point.x === 'number' &&
+            Number.isFinite(point.x) &&
+            point.x >= 0 &&
+            point.x <= 1 &&
+            typeof point.y === 'number' &&
+            Number.isFinite(point.y) &&
+            point.y >= 0 &&
+            point.y <= 1
+        )
+      if (
+        !pointsValid ||
+        !['pen', 'marker'].includes(String(annotation.tool))
+      ) {
+        return { ok: false, error: '备份中的圈画笔迹格式不正确，已停止恢复。' }
+      }
+    } else if (annotation.type === 'sticky') {
+      const coordinatesValid =
+        typeof annotation.x === 'number' &&
+        Number.isFinite(annotation.x) &&
+        annotation.x >= 0 &&
+        annotation.x <= 1 &&
+        typeof annotation.y === 'number' &&
+        Number.isFinite(annotation.y) &&
+        annotation.y >= 0 &&
+        annotation.y <= 1
+      if (
+        !coordinatesValid ||
+        typeof annotation.text !== 'string' ||
+        !annotation.text.trim() ||
+        annotation.text.length > 4000
+      ) {
+        return { ok: false, error: '备份中的圈画标注格式不正确，已停止恢复。' }
+      }
+    } else {
+      return { ok: false, error: '备份中的圈画标注格式不正确，已停止恢复。' }
+    }
+  }
+
+  return {
+    ok: true,
+    backup: {
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      app: 'english-reader',
+      exportedAt: raw.exportedAt,
+      data: {
+        articles: raw.data.articles as BackupPayload['data']['articles'],
+        progress: raw.data.progress as BackupPayload['data']['progress'],
+        favorites: raw.data.favorites as BackupPayload['data']['favorites'],
+        vocabulary: raw.data.vocabulary as BackupPayload['data']['vocabulary'],
+        lookups: raw.data.lookups as BackupPayload['data']['lookups'],
+        notes: raw.data.notes as BackupPayload['data']['notes'],
+        translations: raw.data.translations as BackupPayload['data']['translations'],
+        annotations: rawAnnotations as AnnotationRecord[]
+      }
+    }
+  }
 }

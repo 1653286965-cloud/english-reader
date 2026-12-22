@@ -3,18 +3,26 @@ import {
   Bookmark,
   BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock3,
   ExternalLink,
   FileText,
   Headphones,
+  Highlighter,
   Languages,
   LoaderCircle,
+  Eraser,
   NotebookPen,
+  PenLine,
+  Pencil,
   Play,
   RefreshCw,
   Sparkles,
+  StickyNote,
+  Trash2,
+  Undo2,
   Volume2
 } from 'lucide-react'
 import {
@@ -25,6 +33,11 @@ import {
   useState
 } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  AnnotationComposer,
+  type AnnotationComposerTarget
+} from '../components/AnnotationComposer'
+import { AnnotationLayer } from '../components/AnnotationLayer'
 import { NotesDrawer } from '../components/NotesDrawer'
 import { SpeechPlayer } from '../components/SpeechPlayer'
 import {
@@ -35,9 +48,16 @@ import { ErrorState, LoadingState } from '../components/States'
 import { useApp } from '../context/AppContext'
 import { useSpeech } from '../hooks/useSpeech'
 import {
+  deleteAnnotation,
   getTranslations,
+  listAnnotations,
+  saveAnnotation,
   saveProgress
 } from '../lib/db'
+import {
+  ANNOTATION_COLORS,
+  type AnnotationDrawingTool
+} from '../lib/annotations'
 import {
   loadDictionaryIndex,
   type DictionaryIndex
@@ -56,9 +76,15 @@ import {
 import { splitSentences, tokenizeText } from '../lib/text'
 import { translateMissingParagraphs } from '../lib/translation'
 import type {
+  AnnotationColor,
+  AnnotationPoint,
+  AnnotationRecord,
+  AnnotationTool,
   Article,
   DisplayMode,
-  NoteAnchor
+  NoteAnchor,
+  StickyAnnotation,
+  StrokeAnnotation
 } from '../types'
 
 interface ReaderParagraphProps {
@@ -71,6 +97,19 @@ interface ReaderParagraphProps {
   activeGlobalIndex: number
   selectedOccurrence: string | null
   vocabularyWords: Set<string>
+  annotationEnabled: boolean
+  annotationTool: AnnotationDrawingTool
+  annotationColor: AnnotationColor
+  annotations: AnnotationRecord[]
+  onCreateStroke: (
+    paragraphIndex: number,
+    tool: AnnotationTool,
+    color: AnnotationColor,
+    points: AnnotationPoint[]
+  ) => void
+  onDeleteAnnotation: (annotation: AnnotationRecord) => void
+  onPlaceSticky: (paragraphIndex: number, x: number, y: number) => void
+  onOpenSticky: (annotation: StickyAnnotation) => void
   onWordClick: (selection: WordSelection) => void
   onPlayFrom: (globalIndex: number) => void
 }
@@ -84,6 +123,14 @@ function ReaderParagraph({
   activeGlobalIndex,
   selectedOccurrence,
   vocabularyWords,
+  annotationEnabled,
+  annotationTool,
+  annotationColor,
+  annotations,
+  onCreateStroke,
+  onDeleteAnnotation,
+  onPlaceSticky,
+  onOpenSticky,
   onWordClick,
   onPlayFrom
 }: ReaderParagraphProps) {
@@ -108,8 +155,9 @@ function ReaderParagraph({
           >
             <Play size={14} fill="currentColor" />
           </button>
-          <p>
-            {sentences.map((sentence, sentenceIndex) => {
+          <div className="reader-paragraph__text">
+            <p>
+              {sentences.map((sentence, sentenceIndex) => {
               const globalIndex = startGlobalIndex + sentenceIndex
               const tokens = tokenizeText(sentence)
               return (
@@ -161,8 +209,20 @@ function ReaderParagraph({
                   {sentenceIndex < sentences.length - 1 ? ' ' : ''}
                 </span>
               )
-            })}
-          </p>
+              })}
+            </p>
+            <AnnotationLayer
+              paragraphIndex={paragraphIndex}
+              enabled={annotationEnabled}
+              tool={annotationTool}
+              color={annotationColor}
+              annotations={annotations}
+              onCreateStroke={onCreateStroke}
+              onDeleteAnnotation={onDeleteAnnotation}
+              onPlaceSticky={onPlaceSticky}
+              onOpenSticky={onOpenSticky}
+            />
+          </div>
         </div>
       )}
 
@@ -213,6 +273,21 @@ export function ReaderPage() {
   const [selectedWord, setSelectedWord] = useState<WordSelection | null>(null)
   const [notesOpen, setNotesOpen] = useState(false)
   const [notesAnchor, setNotesAnchor] = useState<NoteAnchor | null>(null)
+  const [annotations, setAnnotations] = useState<AnnotationRecord[]>([])
+  const [annotationMode, setAnnotationMode] = useState(false)
+  const [annotationTool, setAnnotationTool] =
+    useState<AnnotationDrawingTool>('pen')
+  const [annotationColor, setAnnotationColor] =
+    useState<AnnotationColor>('coral')
+  const [annotationComposer, setAnnotationComposer] =
+    useState<AnnotationComposerTarget | null>(null)
+  const [annotationHistoryCount, setAnnotationHistoryCount] = useState(0)
+  const annotationHistoryRef = useRef<
+    Array<
+      | { action: 'create'; record: AnnotationRecord }
+      | { action: 'delete'; record: AnnotationRecord }
+    >
+  >([])
   const [scrollPercent, setScrollPercent] = useState(0)
   const saveTimerRef = useRef<number | null>(null)
   const restoredArticleRef = useRef('')
@@ -263,8 +338,19 @@ export function ReaderPage() {
       .catch(() => {
         if (!cancelled) showToast('读取已缓存译文失败')
       })
+    listAnnotations(article.id)
+      .then((stored) => {
+        if (!cancelled) setAnnotations(stored)
+      })
+      .catch(() => {
+        if (!cancelled) showToast('读取圈画标注失败')
+      })
     setSelectedWord(null)
     setNotesOpen(false)
+    setAnnotationMode(false)
+    setAnnotationComposer(null)
+    annotationHistoryRef.current = []
+    setAnnotationHistoryCount(0)
     setTranslationError('')
     return () => {
       cancelled = true
@@ -421,6 +507,139 @@ export function ReaderPage() {
     }
   }
 
+  function newAnnotationId(prefix: string): string {
+    return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`
+  }
+
+  function rememberAnnotationAction(
+    action: 'create' | 'delete',
+    record: AnnotationRecord
+  ) {
+    annotationHistoryRef.current = [
+      ...annotationHistoryRef.current,
+      { action, record }
+    ].slice(-40)
+    setAnnotationHistoryCount(annotationHistoryRef.current.length)
+  }
+
+  async function createStroke(
+    paragraphIndex: number,
+    tool: AnnotationTool,
+    color: AnnotationColor,
+    points: AnnotationPoint[]
+  ) {
+    if (!article) return
+    const now = new Date().toISOString()
+    const record: StrokeAnnotation = {
+      id: newAnnotationId('stroke'),
+      articleId: article.id,
+      paragraphIndex,
+      type: 'stroke',
+      tool,
+      color,
+      points,
+      createdAt: now,
+      updatedAt: now
+    }
+    await saveAnnotation(record)
+    setAnnotations((current) => [...current, record])
+    rememberAnnotationAction('create', record)
+  }
+
+  async function removeAnnotation(
+    annotation: AnnotationRecord,
+    remember = true
+  ) {
+    await deleteAnnotation(annotation.id)
+    setAnnotations((current) =>
+      current.filter((item) => item.id !== annotation.id)
+    )
+    if (remember) rememberAnnotationAction('delete', annotation)
+    if (
+      annotation.type === 'sticky' &&
+      annotationComposer?.existing?.id === annotation.id
+    ) {
+      setAnnotationComposer(null)
+    }
+  }
+
+  async function undoLastAnnotation() {
+    const history = [...annotationHistoryRef.current]
+    const last = history.pop()
+    if (!last) return
+    annotationHistoryRef.current = history
+    setAnnotationHistoryCount(history.length)
+    if (last.action === 'create') {
+      await deleteAnnotation(last.record.id)
+      setAnnotations((current) =>
+        current.filter((item) => item.id !== last.record.id)
+      )
+    } else {
+      await saveAnnotation(last.record)
+      setAnnotations((current) => [
+        ...current.filter((item) => item.id !== last.record.id),
+        last.record
+      ])
+    }
+  }
+
+  async function clearAnnotations() {
+    if (!annotations.length) return
+    if (!window.confirm('清空这篇文章的全部圈画和文字标注？此操作无法撤销。')) return
+    await Promise.all(annotations.map((annotation) => deleteAnnotation(annotation.id)))
+    setAnnotations([])
+    setAnnotationComposer(null)
+    annotationHistoryRef.current = []
+    setAnnotationHistoryCount(0)
+    showToast('本文圈画与文字标注已清空')
+  }
+
+  async function saveStickyAnnotation(
+    target: AnnotationComposerTarget,
+    text: string,
+    color: AnnotationColor
+  ) {
+    if (!article) return
+    const now = new Date().toISOString()
+    let record: StickyAnnotation
+    if (target.existing) {
+      record = {
+        ...target.existing,
+        text,
+        color,
+        updatedAt: now
+      }
+      await saveAnnotation(record)
+      setAnnotations((current) =>
+        current.map((item) => (item.id === record.id ? record : item))
+      )
+    } else {
+      record = {
+        id: newAnnotationId('sticky'),
+        articleId: article.id,
+        paragraphIndex: target.paragraphIndex,
+        type: 'sticky',
+        x: target.x,
+        y: target.y,
+        color,
+        text,
+        createdAt: now,
+        updatedAt: now
+      }
+      await saveAnnotation(record)
+      setAnnotations((current) => [...current, record])
+      rememberAnnotationAction('create', record)
+    }
+    setAnnotationComposer(null)
+    showToast(target.existing ? '文字标注已更新' : '文字标注已保存')
+  }
+
+  async function deleteStickyAnnotation(annotation: StickyAnnotation) {
+    if (!window.confirm('删除这条文字标注？')) return
+    await removeAnnotation(annotation)
+    showToast('文字标注已删除')
+  }
+
   function openNote(anchor: NoteAnchor | null = null) {
     setNotesAnchor(anchor)
     setNotesOpen(true)
@@ -486,6 +705,21 @@ export function ReaderPage() {
           </button>
           <button
             type="button"
+            className={`reader-action ${annotationMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setAnnotationMode((current) => {
+                if (current) setAnnotationComposer(null)
+                return !current
+              })
+            }}
+            aria-label="圈画标注"
+            aria-pressed={annotationMode}
+          >
+            <PenLine size={18} />
+            <span>圈画</span>
+          </button>
+          <button
+            type="button"
             className="reader-action reader-action--speak"
             onClick={speech.resume}
             aria-label="开始朗读"
@@ -498,6 +732,106 @@ export function ReaderPage() {
           <span style={{ width: `${Math.max(2, scrollPercent * 100)}%` }} />
         </div>
       </header>
+
+      {annotationMode && (
+        <section className="annotation-toolbar" aria-label="圈画与标注工具">
+          <div className="annotation-toolbar__inner">
+            <div className="annotation-tool-group" role="group" aria-label="圈画工具">
+              <button
+                type="button"
+                className={annotationTool === 'pen' ? 'is-active' : ''}
+                aria-label="圈画笔"
+                aria-pressed={annotationTool === 'pen'}
+                onClick={() => setAnnotationTool('pen')}
+              >
+                <Pencil size={17} />
+                <span>圈画笔</span>
+              </button>
+              <button
+                type="button"
+                className={annotationTool === 'marker' ? 'is-active' : ''}
+                aria-label="荧光笔"
+                aria-pressed={annotationTool === 'marker'}
+                onClick={() => setAnnotationTool('marker')}
+              >
+                <Highlighter size={17} />
+                <span>荧光笔</span>
+              </button>
+              <button
+                type="button"
+                className={annotationTool === 'sticky' ? 'is-active' : ''}
+                aria-label="文字标注"
+                aria-pressed={annotationTool === 'sticky'}
+                onClick={() => setAnnotationTool('sticky')}
+              >
+                <StickyNote size={17} />
+                <span>文字标注</span>
+              </button>
+              <button
+                type="button"
+                className={annotationTool === 'eraser' ? 'is-active' : ''}
+                aria-label="橡皮擦"
+                aria-pressed={annotationTool === 'eraser'}
+                onClick={() => setAnnotationTool('eraser')}
+              >
+                <Eraser size={17} />
+                <span>橡皮擦</span>
+              </button>
+            </div>
+
+            <div className="annotation-color-group" role="group" aria-label="圈画颜色">
+              {(Object.keys(ANNOTATION_COLORS) as AnnotationColor[]).map(
+                (value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={annotationColor === value ? 'is-active' : ''}
+                    style={{ backgroundColor: ANNOTATION_COLORS[value].value }}
+                    aria-label={`选择${ANNOTATION_COLORS[value].label}`}
+                    aria-pressed={annotationColor === value}
+                    onClick={() => setAnnotationColor(value)}
+                  />
+                )
+              )}
+            </div>
+
+            <span className="annotation-pencil-hint">
+              <PenLine size={15} />
+              仅 Apple Pencil 可画 · 手指继续滚动
+            </span>
+
+            <div className="annotation-toolbar__actions">
+              <button
+                type="button"
+                aria-label="撤销上一步"
+                disabled={annotationHistoryCount === 0}
+                onClick={() => void undoLastAnnotation()}
+              >
+                <Undo2 size={17} />
+              </button>
+              <button
+                type="button"
+                aria-label="清空本文圈画"
+                disabled={annotations.length === 0}
+                onClick={() => void clearAnnotations()}
+              >
+                <Trash2 size={17} />
+              </button>
+              <button
+                type="button"
+                className="annotation-done-button"
+                aria-label="完成圈画"
+                onClick={() => {
+                  setAnnotationMode(false)
+                  setAnnotationComposer(null)
+                }}
+              >
+                <Check size={17} /> 完成
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <article className="reader-article">
         <header className="reader-article__header">
@@ -641,6 +975,29 @@ export function ReaderPage() {
               activeGlobalIndex={speech.activeIndex}
               selectedOccurrence={selectedWord?.occurrenceKey ?? null}
               vocabularyWords={vocabularyWords}
+              annotationEnabled={annotationMode}
+              annotationTool={annotationTool}
+              annotationColor={annotationColor}
+              annotations={annotations.filter(
+                (annotation) => annotation.paragraphIndex === paragraphIndex
+              )}
+              onCreateStroke={(index, tool, color, points) =>
+                void createStroke(index, tool, color, points)
+              }
+              onDeleteAnnotation={(annotation) =>
+                void removeAnnotation(annotation)
+              }
+              onPlaceSticky={(index, x, y) =>
+                setAnnotationComposer({ paragraphIndex: index, x, y })
+              }
+              onOpenSticky={(annotation) =>
+                setAnnotationComposer({
+                  paragraphIndex: annotation.paragraphIndex,
+                  x: annotation.x,
+                  y: annotation.y,
+                  existing: annotation
+                })
+              }
               onWordClick={(selection) => {
                 if (!dictionaryIndex && !dictionaryLoading && !dictionaryAttempted) {
                   ensureDictionary()
@@ -724,6 +1081,16 @@ export function ReaderPage() {
         onClose={() => setNotesOpen(false)}
         onDataChanged={refreshUserData}
         showToast={showToast}
+      />
+
+      <AnnotationComposer
+        target={annotationComposer}
+        initialColor={annotationColor}
+        onClose={() => setAnnotationComposer(null)}
+        onSave={(target, text, color) =>
+          void saveStickyAnnotation(target, text, color)
+        }
+        onDelete={(annotation) => void deleteStickyAnnotation(annotation)}
       />
     </div>
   )

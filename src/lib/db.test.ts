@@ -8,16 +8,19 @@ import {
   importLocalBackup,
   listFavorites,
   listImportedArticles,
+  listAnnotations,
   listNotes,
   listVocabulary,
   recordVocabularyLookup,
   resetDatabase,
   saveFavorite,
+  saveAnnotation,
   saveImportedArticle,
   saveNote,
   saveProgress,
   saveReaderSettings,
   saveTranslation,
+  deleteAnnotation,
   updateVocabulary
 } from './db'
 
@@ -139,11 +142,26 @@ describe('local IndexedDB storage', () => {
     }
     await saveReaderSettings(settings)
     await recordVocabularyLookup(lookupInput)
+    await saveAnnotation({
+      id: 'stroke-export',
+      articleId: article.id,
+      paragraphIndex: 0,
+      type: 'stroke',
+      tool: 'pen',
+      color: 'coral',
+      points: [
+        { x: 0.1, y: 0.2 },
+        { x: 0.4, y: 0.3 }
+      ],
+      createdAt: '2026-12-22T03:30:00.000Z',
+      updatedAt: '2026-12-22T03:30:00.000Z'
+    })
 
     const backup = await exportLocalBackup('2026-12-22T04:00:00.000Z')
     const serialized = JSON.stringify(backup)
 
     expect(backup.data.vocabulary).toHaveLength(1)
+    expect(backup.data.annotations).toHaveLength(1)
     expect(serialized).not.toContain('super-private-passcode')
     expect(serialized).not.toContain('relay.example')
   })
@@ -181,5 +199,49 @@ describe('local IndexedDB storage', () => {
 
     expect((await listNotes()).map((note) => note.id)).toEqual(['restored-note'])
     expect((await getReaderSettings()).accessPasscode).toBe('device-only-code')
+  })
+
+  it('stores freehand strokes and sticky annotations by paragraph and removes them', async () => {
+    await saveAnnotation({
+      id: 'stroke-1',
+      articleId: article.id,
+      paragraphIndex: 1,
+      type: 'stroke',
+      tool: 'marker',
+      color: 'amber',
+      points: [
+        { x: 0.1, y: 0.2 },
+        { x: 0.5, y: 0.25 },
+        { x: 0.8, y: 0.3 }
+      ],
+      createdAt: '2026-12-22T03:30:00.000Z',
+      updatedAt: '2026-12-22T03:30:00.000Z'
+    })
+    await saveAnnotation({
+      id: 'sticky-1',
+      articleId: article.id,
+      paragraphIndex: 1,
+      type: 'sticky',
+      x: 0.7,
+      y: 0.4,
+      color: 'blue',
+      text: '这里是在下定义，注意与举例区分。',
+      createdAt: '2026-12-22T03:40:00.000Z',
+      updatedAt: '2026-12-22T03:40:00.000Z'
+    })
+
+    const saved = await listAnnotations(article.id)
+    expect(saved).toHaveLength(2)
+    expect(saved.find((item) => item.type === 'stroke')).toMatchObject({
+      paragraphIndex: 1,
+      tool: 'marker',
+      points: expect.arrayContaining([{ x: 0.8, y: 0.3 }])
+    })
+    expect(saved.find((item) => item.type === 'sticky')).toMatchObject({
+      text: '这里是在下定义，注意与举例区分。'
+    })
+
+    await deleteAnnotation('stroke-1')
+    expect((await listAnnotations(article.id)).map((item) => item.id)).toEqual(['sticky-1'])
   })
 })

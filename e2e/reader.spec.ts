@@ -210,6 +210,77 @@ test('pasted personal article is saved locally and remains available in the offl
   await expect(page.getByText(title)).toBeVisible()
 })
 
+test('reader annotations support freehand circles, sticky text, persistence and normal lookup after closing', async ({
+  page
+}) => {
+  await page.goto(`/#/read/${readableFullArticle.id}`)
+  await expect(page.getByRole('heading', { name: readableFullArticle.title })).toBeVisible()
+
+  await page.getByRole('button', { name: '圈画标注' }).click()
+  const toolbar = page.getByRole('region', { name: '圈画与标注工具' })
+  await expect(toolbar).toBeVisible()
+
+  const surface = page.locator('.annotation-surface').first()
+  await surface.scrollIntoViewIfNeeded()
+  const box = await surface.boundingBox()
+  expect(box).not.toBeNull()
+
+  await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('.annotation-surface')!
+    const rect = svg.getBoundingClientRect()
+    const options = {
+      bubbles: true,
+      pointerId: 91,
+      pointerType: 'touch',
+      clientX: rect.left + rect.width * 0.35,
+      clientY: rect.top + rect.height * 0.35
+    }
+    svg.dispatchEvent(new PointerEvent('pointerdown', options))
+    svg.dispatchEvent(
+      new PointerEvent('pointermove', {
+        ...options,
+        clientX: rect.left + rect.width * 0.65,
+        clientY: rect.top + rect.height * 0.4
+      })
+    )
+    svg.dispatchEvent(new PointerEvent('pointerup', options))
+  })
+  await expect(page.locator('.annotation-stroke')).toHaveCount(0)
+
+  await page.mouse.move(box!.x + box!.width * 0.18, box!.y + box!.height * 0.25)
+  await page.mouse.down()
+  await page.mouse.move(box!.x + box!.width * 0.42, box!.y + box!.height * 0.15, { steps: 4 })
+  await page.mouse.move(box!.x + box!.width * 0.72, box!.y + box!.height * 0.3, { steps: 4 })
+  await page.mouse.up()
+  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+
+  await toolbar.getByRole('button', { name: '文字标注' }).click()
+  await surface.click({
+    position: { x: box!.width * 0.68, y: box!.height * 0.52 }
+  })
+  const composer = page.getByRole('dialog', { name: '添加阅读标注' })
+  await expect(composer).toBeVisible()
+  await composer.getByRole('textbox', { name: '标注内容' }).fill('这里的转折是全文关键，注意作者态度。')
+  await composer.getByRole('button', { name: '保存标注' }).click()
+  await expect(page.locator('.annotation-pin')).toHaveCount(1)
+  await expect(page.locator('.annotation-pin')).toHaveAttribute(
+    'aria-label',
+    /这里的转折是全文关键/
+  )
+
+  await toolbar.getByRole('button', { name: '完成圈画' }).click()
+  await expect(toolbar).toBeHidden()
+
+  await page.reload()
+  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.locator('.annotation-pin')).toHaveCount(1)
+
+  await page.getByRole('button', { name: '原文', exact: true }).click()
+  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await page.locator('.word-token').first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+})
+
 test('installed app shell and article library reopen after going offline', async ({
   page,
   context
