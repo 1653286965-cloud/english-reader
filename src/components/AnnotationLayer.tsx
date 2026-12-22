@@ -13,6 +13,7 @@ import {
   shouldAppendStrokePoint,
   type AnnotationDrawingTool
 } from '../lib/annotations'
+import { ellipsePointsFromDrag } from '../lib/annotationGestures'
 
 interface AnnotationLayerProps {
   paragraphIndex: number
@@ -57,13 +58,17 @@ export function AnnotationLayer({
     (annotation): annotation is StickyAnnotation => annotation.type === 'sticky'
   )
 
-  function pointFromEvent(event: ReactPointerEvent<SVGSVGElement | SVGPathElement>) {
+  function pointFromClient(clientX: number, clientY: number) {
     const rect = surfaceRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0 || rect.height <= 0) return null
     return clampAnnotationPoint(
-      (event.clientX - rect.left) / rect.width,
-      (event.clientY - rect.top) / rect.height
+      (clientX - rect.left) / rect.width,
+      (clientY - rect.top) / rect.height
     )
+  }
+
+  function pointFromEvent(event: ReactPointerEvent<SVGSVGElement | SVGPathElement>) {
+    return pointFromClient(event.clientX, event.clientY)
   }
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
@@ -100,9 +105,31 @@ export function AnnotationLayer({
     const point = pointFromEvent(event)
     if (!point) return
     event.preventDefault()
+    if (tool === 'circle') {
+      const start = draftRef.current[0]
+      if (!start) return
+      const ellipse = ellipsePointsFromDrag(start, point)
+      draftRef.current = ellipse
+      setDraft(ellipse)
+      return
+    }
+
     const previous = draftRef.current.at(-1)
-    if (!previous || !shouldAppendStrokePoint(previous, point)) return
-    const next = [...draftRef.current, point]
+    if (!previous) return
+    const native = event.nativeEvent
+    const samples =
+      typeof native.getCoalescedEvents === 'function'
+        ? native.getCoalescedEvents()
+        : [native]
+    const next = [...draftRef.current]
+    for (const sample of samples) {
+      const samplePoint = pointFromClient(sample.clientX, sample.clientY)
+      const last = next.at(-1)
+      if (samplePoint && last && shouldAppendStrokePoint(last, samplePoint)) {
+        next.push(samplePoint)
+      }
+    }
+    if (next.length === draftRef.current.length) return
     draftRef.current = next
     setDraft(next)
   }
@@ -120,7 +147,9 @@ export function AnnotationLayer({
     const completed = draftRef.current
     draftRef.current = []
     setDraft([])
-    if (completed.length >= 2 && tool !== 'sticky' && tool !== 'eraser') {
+    const validStroke =
+      tool === 'circle' ? completed.length >= 16 : completed.length >= 2
+    if (validStroke && tool !== 'sticky' && tool !== 'eraser') {
       onCreateStroke(paragraphIndex, tool, color, completed)
     }
   }

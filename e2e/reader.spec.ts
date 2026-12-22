@@ -254,6 +254,73 @@ test('reader annotations support freehand circles, sticky text, persistence and 
   await page.mouse.up()
   await expect(page.locator('.annotation-stroke')).toHaveCount(1)
 
+  await page.evaluate(() => {
+    const tap = (fingers: number) => {
+      for (let index = 0; index < fingers; index += 1) {
+        window.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            pointerId: 300 + index,
+            pointerType: 'touch',
+            clientX: 180 + index * 42,
+            clientY: 260
+          })
+        )
+      }
+      for (let index = 0; index < fingers; index += 1) {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            bubbles: true,
+            pointerId: 300 + index,
+            pointerType: 'touch',
+            clientX: 180 + index * 42,
+            clientY: 260
+          })
+        )
+      }
+    }
+    tap(2)
+  })
+  await expect(page.locator('.annotation-stroke')).toHaveCount(0)
+  await expect(page.getByRole('status')).toContainText('已撤销上一步')
+
+  await page.evaluate(() => {
+    for (let index = 0; index < 3; index += 1) {
+      window.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 340 + index,
+          pointerType: 'touch',
+          clientX: 190 + index * 42,
+          clientY: 300
+        })
+      )
+    }
+    for (let index = 0; index < 3; index += 1) {
+      window.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerId: 340 + index,
+          pointerType: 'touch',
+          clientX: 190 + index * 42,
+          clientY: 300
+        })
+      )
+    }
+  })
+  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.getByRole('status')).toContainText('已重做一步')
+
+  await toolbar.getByRole('button', { name: '自动画圈' }).click()
+  await page.mouse.move(box!.x + box!.width * 0.22, box!.y + box!.height * 0.2)
+  await page.mouse.down()
+  await page.mouse.move(box!.x + box!.width * 0.72, box!.y + box!.height * 0.62, {
+    steps: 8
+  })
+  await page.mouse.up()
+  await expect(page.locator('.annotation-stroke')).toHaveCount(2)
+  await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
+
   await toolbar.getByRole('button', { name: '文字标注' }).click()
   await surface.click({
     position: { x: box!.width * 0.68, y: box!.height * 0.52 }
@@ -272,11 +339,12 @@ test('reader annotations support freehand circles, sticky text, persistence and 
   await expect(toolbar).toBeHidden()
 
   await page.reload()
-  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.locator('.annotation-stroke')).toHaveCount(2)
+  await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
   await expect(page.locator('.annotation-pin')).toHaveCount(1)
 
   await page.getByRole('button', { name: '原文', exact: true }).click()
-  await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.locator('.annotation-stroke')).toHaveCount(2)
   await page.locator('.word-token').first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
 })

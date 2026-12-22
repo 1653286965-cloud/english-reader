@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  Circle,
   Clock3,
   ExternalLink,
   FileText,
@@ -19,6 +20,7 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Redo2,
   Sparkles,
   StickyNote,
   Trash2,
@@ -47,6 +49,7 @@ import {
 import { ErrorState, LoadingState } from '../components/States'
 import { useApp } from '../context/AppContext'
 import { useSpeech } from '../hooks/useSpeech'
+import { useAnnotationGestures } from '../hooks/useAnnotationGestures'
 import {
   deleteAnnotation,
   getTranslations,
@@ -113,6 +116,10 @@ interface ReaderParagraphProps {
   onWordClick: (selection: WordSelection) => void
   onPlayFrom: (globalIndex: number) => void
 }
+
+type AnnotationHistoryEntry =
+  | { action: 'create'; record: AnnotationRecord }
+  | { action: 'delete'; record: AnnotationRecord }
 
 function ReaderParagraph({
   paragraph,
@@ -282,12 +289,9 @@ export function ReaderPage() {
   const [annotationComposer, setAnnotationComposer] =
     useState<AnnotationComposerTarget | null>(null)
   const [annotationHistoryCount, setAnnotationHistoryCount] = useState(0)
-  const annotationHistoryRef = useRef<
-    Array<
-      | { action: 'create'; record: AnnotationRecord }
-      | { action: 'delete'; record: AnnotationRecord }
-    >
-  >([])
+  const [annotationRedoCount, setAnnotationRedoCount] = useState(0)
+  const annotationHistoryRef = useRef<AnnotationHistoryEntry[]>([])
+  const annotationRedoRef = useRef<AnnotationHistoryEntry[]>([])
   const [scrollPercent, setScrollPercent] = useState(0)
   const saveTimerRef = useRef<number | null>(null)
   const restoredArticleRef = useRef('')
@@ -307,6 +311,15 @@ export function ReaderPage() {
     rate: settings.speechRate,
     voiceURI: settings.voiceURI,
     onError: showToast
+  })
+  useAnnotationGestures({
+    enabled: annotationMode,
+    onUndo: () => {
+      void undoLastAnnotation()
+    },
+    onRedo: () => {
+      void redoLastAnnotation()
+    }
   })
 
   const paragraphStarts = useMemo(() => {
@@ -350,7 +363,9 @@ export function ReaderPage() {
     setAnnotationMode(false)
     setAnnotationComposer(null)
     annotationHistoryRef.current = []
+    annotationRedoRef.current = []
     setAnnotationHistoryCount(0)
+    setAnnotationRedoCount(0)
     setTranslationError('')
     return () => {
       cancelled = true
@@ -515,6 +530,8 @@ export function ReaderPage() {
     action: 'create' | 'delete',
     record: AnnotationRecord
   ) {
+    annotationRedoRef.current = []
+    setAnnotationRedoCount(0)
     annotationHistoryRef.current = [
       ...annotationHistoryRef.current,
       { action, record }
@@ -566,7 +583,10 @@ export function ReaderPage() {
   async function undoLastAnnotation() {
     const history = [...annotationHistoryRef.current]
     const last = history.pop()
-    if (!last) return
+    if (!last) {
+      showToast('没有可撤销的圈画')
+      return
+    }
     annotationHistoryRef.current = history
     setAnnotationHistoryCount(history.length)
     if (last.action === 'create') {
@@ -581,6 +601,41 @@ export function ReaderPage() {
         last.record
       ])
     }
+    annotationRedoRef.current = [
+      ...annotationRedoRef.current,
+      last
+    ].slice(-40)
+    setAnnotationRedoCount(annotationRedoRef.current.length)
+    showToast('已撤销上一步')
+  }
+
+  async function redoLastAnnotation() {
+    const redo = [...annotationRedoRef.current]
+    const next = redo.pop()
+    if (!next) {
+      showToast('没有可重做的圈画')
+      return
+    }
+    annotationRedoRef.current = redo
+    setAnnotationRedoCount(redo.length)
+    if (next.action === 'create') {
+      await saveAnnotation(next.record)
+      setAnnotations((current) => [
+        ...current.filter((item) => item.id !== next.record.id),
+        next.record
+      ])
+    } else {
+      await deleteAnnotation(next.record.id)
+      setAnnotations((current) =>
+        current.filter((item) => item.id !== next.record.id)
+      )
+    }
+    annotationHistoryRef.current = [
+      ...annotationHistoryRef.current,
+      next
+    ].slice(-40)
+    setAnnotationHistoryCount(annotationHistoryRef.current.length)
+    showToast('已重做一步')
   }
 
   async function clearAnnotations() {
@@ -590,7 +645,9 @@ export function ReaderPage() {
     setAnnotations([])
     setAnnotationComposer(null)
     annotationHistoryRef.current = []
+    annotationRedoRef.current = []
     setAnnotationHistoryCount(0)
+    setAnnotationRedoCount(0)
     showToast('本文圈画与文字标注已清空')
   }
 
@@ -749,6 +806,16 @@ export function ReaderPage() {
               </button>
               <button
                 type="button"
+                className={annotationTool === 'circle' ? 'is-active' : ''}
+                aria-label="自动画圈"
+                aria-pressed={annotationTool === 'circle'}
+                onClick={() => setAnnotationTool('circle')}
+              >
+                <Circle size={17} />
+                <span>自动画圈</span>
+              </button>
+              <button
+                type="button"
                 className={annotationTool === 'marker' ? 'is-active' : ''}
                 aria-label="荧光笔"
                 aria-pressed={annotationTool === 'marker'}
@@ -797,7 +864,7 @@ export function ReaderPage() {
 
             <span className="annotation-pencil-hint">
               <PenLine size={15} />
-              仅 Apple Pencil 可画 · 手指继续滚动
+              双指轻点撤销 · 三指轻点重做 · 仅 Apple Pencil 可画
             </span>
 
             <div className="annotation-toolbar__actions">
@@ -808,6 +875,14 @@ export function ReaderPage() {
                 onClick={() => void undoLastAnnotation()}
               >
                 <Undo2 size={17} />
+              </button>
+              <button
+                type="button"
+                aria-label="重做上一步"
+                disabled={annotationRedoCount === 0}
+                onClick={() => void redoLastAnnotation()}
+              >
+                <Redo2 size={17} />
               </button>
               <button
                 type="button"

@@ -135,7 +135,7 @@ export function validateBackup(raw: unknown): ValidationResult {
         )
       if (
         !pointsValid ||
-        !['pen', 'marker'].includes(String(annotation.tool))
+        !['pen', 'marker', 'circle'].includes(String(annotation.tool))
       ) {
         return { ok: false, error: '备份中的圈画笔迹格式不正确，已停止恢复。' }
       }

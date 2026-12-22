@@ -127,7 +127,7 @@ export interface TranslationRecord {
 }
 
 export type AnnotationColor = 'coral' | 'blue' | 'green' | 'amber'
-export type AnnotationTool = 'pen' | 'marker'
+export type AnnotationTool = 'pen' | 'marker' | 'circle'
 
 export interface AnnotationPoint {
   x: number
