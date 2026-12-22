@@ -5,6 +5,12 @@
   "compatibility_date": "2026-12-22",
   "workers_dev": true,
   "preview_urls": false,
+  "kv_namespaces": [
+    {
+      "binding": "QUOTA",
+      "id": "71a2fec9c56c48afbfee8f20d58b7ab5"
+    }
+  ],
   "vars": {
     "DEEPSEEK_MODEL": "deepseek-flash",
     "ALLOWED_ORIGINS": "https://1653286965-cloud.github.io",
@@ -13,6 +19,4 @@
     "REQUESTS_PER_TEN_MINUTES": "24",
     "ALLOW_PUBLIC_EXTRACTION": "true"
   }
-  // After `wrangler kv namespace create QUOTA`, add:
-  // "kv_namespaces": [{ "binding": "QUOTA", "id": "<namespace-id>" }]
 }
