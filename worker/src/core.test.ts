@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDeepSeekPayload,
   extractReadableArticle,
+  normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
   validateExplainPayload,
@@ -137,6 +138,36 @@ describe('DeepSeek Flash prompts', () => {
     expect(parseDeepSeekJson(response)).toEqual({
       translations: [{ index: 0, textZh: '城市正在种树。' }]
     })
+  })
+
+  it('accepts DeepSeek Flash output that uses text instead of textZh', () => {
+    const result = normalizeTranslationPayload(
+      {
+        translations: [
+          { index: 6, text: '第六段译文。' },
+          { index: 7, text: '第七段译文。' }
+        ]
+      },
+      [{ index: 6, text: 'Paragraph six.' }, { index: 7, text: 'Paragraph seven.' }]
+    )
+
+    expect(result).toEqual({
+      translations: [
+        { index: 6, textZh: '第六段译文。' },
+        { index: 7, textZh: '第七段译文。' }
+      ],
+      missingIndexes: []
+    })
+  })
+
+  it('keeps compatibility with the original textZh response field', () => {
+    const result = normalizeTranslationPayload(
+      { translations: [{ index: 0, textZh: '兼容旧格式。' }] },
+      [{ index: 0, text: 'Compatibility.' }]
+    )
+
+    expect(result.translations).toEqual([{ index: 0, textZh: '兼容旧格式。' }])
+    expect(result.missingIndexes).toEqual([])
   })
 })
 

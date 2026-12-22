@@ -165,7 +165,7 @@ Translate every supplied paragraph into natural, idiomatic Simplified Chinese:
 - Keep people, organisations, places and product names in English at first mention when that helps recognition; add a concise Chinese gloss only when genuinely useful.
 - Keep terminology consistent across all paragraphs. Preserve numbers, dates, units and quotations accurately.
 - If the English is already a fragment or headline, translate it naturally as a headline or fragment.
-- Return strict JSON only, with this exact shape: {"translations":[{"index":0,"textZh":"..."}]}.
+- Return strict JSON only, with this exact shape: {"translations":[{"index":0,"text":"..."}]}.
 - Include every requested index exactly once. Never wrap the JSON in Markdown fences.`
 
 const EXPLANATION_SYSTEM_PROMPT = `You explain difficult English vocabulary to a Chinese-speaking intermediate or advanced learner.
@@ -238,6 +238,41 @@ export function parseDeepSeekJson(response: unknown): Record<string, unknown> {
   }
   if (!isRecord(parsed)) throw new Error('DeepSeek 返回的数据不是对象。')
   return parsed
+}
+
+export function normalizeTranslationPayload(
+  data: Record<string, unknown>,
+  requested: Array<{ index: number; text?: string }>
+): {
+  translations: Array<{ index: number; textZh: string }>
+  missingIndexes: number[]
+} {
+  if (!Array.isArray(data.translations)) {
+    throw new Error('DeepSeek 没有按约定返回 translations 数组。')
+  }
+
+  const byIndex = new Map<number, string>()
+  for (const item of data.translations) {
+    if (!item || typeof item !== 'object') continue
+    const value = item as Record<string, unknown>
+    if (!Number.isInteger(value.index)) continue
+    const translated =
+      typeof value.textZh === 'string' && value.textZh.trim()
+        ? value.textZh.trim()
+        : typeof value.text === 'string' && value.text.trim()
+          ? value.text.trim()
+          : ''
+    if (translated) byIndex.set(Number(value.index), translated)
+  }
+
+  const translations: Array<{ index: number; textZh: string }> = []
+  const missingIndexes: number[] = []
+  for (const paragraph of requested) {
+    const textZh = byIndex.get(paragraph.index)
+    if (textZh) translations.push({ index: paragraph.index, textZh })
+    else missingIndexes.push(paragraph.index)
+  }
+  return { translations, missingIndexes }
 }
 
 const NAMED_ENTITIES: Record<string, string> = {

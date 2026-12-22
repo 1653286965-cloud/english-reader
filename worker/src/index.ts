@@ -1,6 +1,7 @@
 import {
   buildDeepSeekPayload,
   extractReadableArticle,
+  normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
   validateExplainPayload,
@@ -216,7 +217,42 @@ async function callDeepSeek(
       })
       if (response.ok) {
         const raw = (await response.json()) as unknown
-        return { data: parseDeepSeekJson(raw), model }
+        const data = parseDeepSeekJson(raw)
+        if (kind === 'translate') {
+          const translatePayload = payload as TranslatePayload
+          const rawRecord = raw as {
+            choices?: Array<{ finish_reason?: unknown }>
+            usage?: unknown
+          }
+          const returned = Array.isArray(data.translations)
+            ? data.translations.map((item) => {
+                if (!item || typeof item !== 'object') return { type: typeof item }
+                const value = item as Record<string, unknown>
+                return {
+                  index: value.index,
+                  indexType: typeof value.index,
+                  keys: Object.keys(value),
+                  textLength:
+                    typeof value.textZh === 'string' ? value.textZh.length : undefined
+                }
+              })
+            : data.translations
+          console.log(
+            JSON.stringify({
+              event: 'deepseek_translate_result',
+              attempt,
+              model,
+              finishReason: rawRecord.choices?.[0]?.finish_reason,
+              usage: rawRecord.usage,
+              requested: translatePayload.paragraphs.map((paragraph) => ({
+                index: paragraph.index,
+                characters: paragraph.text.length
+              })),
+              returned
+            })
+          )
+        }
+        return { data, model }
       }
 
       const errorBody = await response.json().catch(() => ({})) as {
@@ -263,30 +299,22 @@ function normalizedTranslations(
   data: Record<string, unknown>,
   requested: TranslatePayload['paragraphs']
 ): Array<{ index: number; textZh: string }> {
-  if (!Array.isArray(data.translations)) {
-    throw new HttpError(502, 'DeepSeek 没有按约定返回 translations 数组。')
+  let normalized: ReturnType<typeof normalizeTranslationPayload>
+  try {
+    normalized = normalizeTranslationPayload(data, requested)
+  } catch (error) {
+    throw new HttpError(
+      502,
+      error instanceof Error ? error.message : 'DeepSeek 返回格式不正确。'
+    )
   }
-  const map = new Map<number, string>()
-  for (const item of data.translations) {
-    if (
-      item &&
-      typeof item === 'object' &&
-      Number.isInteger((item as { index?: unknown }).index) &&
-      typeof (item as { textZh?: unknown }).textZh === 'string'
-    ) {
-      map.set(
-        Number((item as { index: number }).index),
-        (item as { textZh: string }).textZh.trim()
-      )
-    }
+  if (normalized.missingIndexes.length) {
+    throw new HttpError(
+      502,
+      `DeepSeek 漏掉了第 ${normalized.missingIndexes[0] + 1} 段译文，请重试。`
+    )
   }
-  return requested.map((paragraph) => {
-    const textZh = map.get(paragraph.index)
-    if (!textZh) {
-      throw new HttpError(502, `DeepSeek 漏掉了第 ${paragraph.index + 1} 段译文，请重试。`)
-    }
-    return { index: paragraph.index, textZh }
-  })
+  return normalized.translations
 }
 
 async function translate(
