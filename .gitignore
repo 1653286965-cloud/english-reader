@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-worker/
+dev-dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+.DS_Store
+*.local
+.env
+.env.*
+!.env.example
+.wrangler/
+worker/.dev.vars
+scripts-cache/

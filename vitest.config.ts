@@ -1,0 +1,19 @@
+import { defineConfig } from 'vitest/config'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['./src/test/setup.ts'],
+    include: [
+      'src/**/*.test.{ts,tsx}',
+      'worker/src/**/*.test.ts',
+      'scripts/**/*.test.mjs'
+    ],
+    coverage: {
+      reporter: ['text', 'json-summary']
+    }
+  }
+})

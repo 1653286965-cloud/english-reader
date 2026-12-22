@@ -1,0 +1,730 @@
+import {
+  ArrowLeft,
+  Bookmark,
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  ExternalLink,
+  FileText,
+  Headphones,
+  Languages,
+  LoaderCircle,
+  NotebookPen,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Volume2
+} from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { NotesDrawer } from '../components/NotesDrawer'
+import { SpeechPlayer } from '../components/SpeechPlayer'
+import {
+  WordLookupPanel,
+  type WordSelection
+} from '../components/WordLookupPanel'
+import { ErrorState, LoadingState } from '../components/States'
+import { useApp } from '../context/AppContext'
+import { useSpeech } from '../hooks/useSpeech'
+import {
+  getTranslations,
+  saveProgress
+} from '../lib/db'
+import {
+  loadDictionaryIndex,
+  type DictionaryIndex
+} from '../lib/dictionary'
+import {
+  getArticleLength,
+  getLengthLabel
+} from '../lib/library'
+import {
+  formatDate,
+  TOPIC_META
+} from '../lib/presentation'
+import {
+  buildSpeechQueue
+} from '../lib/speech'
+import { splitSentences, tokenizeText } from '../lib/text'
+import { translateMissingParagraphs } from '../lib/translation'
+import type {
+  Article,
+  DisplayMode,
+  NoteAnchor
+} from '../types'
+
+interface ReaderParagraphProps {
+  article: Article
+  paragraph: string
+  paragraphIndex: number
+  startGlobalIndex: number
+  mode: DisplayMode
+  translation?: string
+  activeGlobalIndex: number
+  selectedOccurrence: string | null
+  vocabularyWords: Set<string>
+  onWordClick: (selection: WordSelection) => void
+  onPlayFrom: (globalIndex: number) => void
+}
+
+function ReaderParagraph({
+  paragraph,
+  paragraphIndex,
+  startGlobalIndex,
+  mode,
+  translation,
+  activeGlobalIndex,
+  selectedOccurrence,
+  vocabularyWords,
+  onWordClick,
+  onPlayFrom
+}: ReaderParagraphProps) {
+  const sentences = useMemo(() => splitSentences(paragraph), [paragraph])
+  const showOriginal = mode !== 'translation'
+  const showTranslation = mode !== 'original'
+
+  return (
+    <section
+      className="reader-paragraph"
+      data-paragraph-index={paragraphIndex}
+      aria-label={`第 ${paragraphIndex + 1} 段`}
+    >
+      {showOriginal && (
+        <div className="reader-paragraph__original">
+          <button
+            type="button"
+            className="paragraph-play"
+            onClick={() => onPlayFrom(startGlobalIndex)}
+            aria-label={`从第 ${paragraphIndex + 1} 段开始朗读`}
+            title="从这里开始朗读"
+          >
+            <Play size={14} fill="currentColor" />
+          </button>
+          <p>
+            {sentences.map((sentence, sentenceIndex) => {
+              const globalIndex = startGlobalIndex + sentenceIndex
+              const tokens = tokenizeText(sentence)
+              return (
+                <span
+                  key={`${globalIndex}-${sentence.slice(0, 16)}`}
+                  className={`reader-sentence ${activeGlobalIndex === globalIndex ? 'is-speaking' : ''}`}
+                  data-global-sentence={globalIndex}
+                >
+                  {tokens.map((token, tokenIndex) => {
+                    if (token.kind === 'text') {
+                      return <span key={`t-${tokenIndex}`}>{token.value}</span>
+                    }
+                    const occurrenceKey = `${paragraphIndex}:${sentenceIndex}:${token.start}`
+                    return (
+                      <span
+                        key={`w-${tokenIndex}`}
+                        className={`word-token ${selectedOccurrence === occurrenceKey ? 'is-selected' : ''} ${vocabularyWords.has(token.normalized) ? 'is-vocabulary' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onWordClick({
+                            token,
+                            paragraphIndex,
+                            sentenceIndex,
+                            globalSentenceIndex: globalIndex,
+                            sentence,
+                            occurrenceKey
+                          })
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            onWordClick({
+                              token,
+                              paragraphIndex,
+                              sentenceIndex,
+                              globalSentenceIndex: globalIndex,
+                              sentence,
+                              occurrenceKey
+                            })
+                          }
+                        }}
+                      >
+                        {token.value}
+                      </span>
+                    )
+                  })}
+                  {sentenceIndex < sentences.length - 1 ? ' ' : ''}
+                </span>
+              )
+            })}
+          </p>
+        </div>
+      )}
+
+      {showTranslation && (
+        <div className={`reader-translation ${translation ? '' : 'is-pending'}`}>
+          <div className="reader-translation__label">
+            <Sparkles size={13} /> DeepSeek 参考译文
+          </div>
+          {translation ? (
+            <p>{translation}</p>
+          ) : (
+            <p className="translation-placeholder">这一段尚未生成参考译文。</p>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function ReaderPage() {
+  const { articleId = '' } = useParams()
+  const navigate = useNavigate()
+  const {
+    articles,
+    loading,
+    settings,
+    updateSettings,
+    favoriteIds,
+    toggleFavorite,
+    progressById,
+    vocabulary,
+    notes,
+    refreshUserData,
+    showToast
+  } = useApp()
+  const article = articles.find((item) => item.id === articleId)
+
+  const [translations, setTranslations] = useState<Record<number, string>>({})
+  const [translationBusy, setTranslationBusy] = useState(false)
+  const [translationProgress, setTranslationProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
+  const [translationError, setTranslationError] = useState('')
+  const [dictionaryIndex, setDictionaryIndex] = useState<DictionaryIndex | null>(null)
+  const [dictionaryLoading, setDictionaryLoading] = useState(false)
+  const [dictionaryAttempted, setDictionaryAttempted] = useState(false)
+  const [selectedWord, setSelectedWord] = useState<WordSelection | null>(null)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notesAnchor, setNotesAnchor] = useState<NoteAnchor | null>(null)
+  const [scrollPercent, setScrollPercent] = useState(0)
+  const saveTimerRef = useRef<number | null>(null)
+  const restoredArticleRef = useRef('')
+  const readingMetaRef = useRef({
+    articleId: '',
+    paragraphs: [] as string[],
+    queue: [] as ReturnType<typeof buildSpeechQueue>,
+    activeIndex: -1
+  })
+
+  const queue = useMemo(
+    () => (article ? buildSpeechQueue(article.paragraphs) : []),
+    [article?.id]
+  )
+  const speech = useSpeech({
+    queue,
+    rate: settings.speechRate,
+    voiceURI: settings.voiceURI,
+    onError: showToast
+  })
+
+  const paragraphStarts = useMemo(() => {
+    if (!article) return []
+    let globalIndex = 0
+    return article.paragraphs.map((paragraph) => {
+      const start = globalIndex
+      globalIndex += splitSentences(paragraph).length
+      return start
+    })
+  }, [article?.id])
+
+  const notesForArticle = useMemo(
+    () => notes.filter((note) => note.articleId === articleId),
+    [articleId, notes]
+  )
+  const vocabularyWords = useMemo(
+    () => new Set(vocabulary.map((entry) => entry.word)),
+    [vocabulary]
+  )
+
+  useEffect(() => {
+    if (!article) return
+    let cancelled = false
+    getTranslations(article.id)
+      .then((stored) => {
+        if (!cancelled) setTranslations(stored)
+      })
+      .catch(() => {
+        if (!cancelled) showToast('读取已缓存译文失败')
+      })
+    setSelectedWord(null)
+    setNotesOpen(false)
+    setTranslationError('')
+    return () => {
+      cancelled = true
+    }
+  }, [article?.id, showToast])
+
+  useEffect(() => {
+    if (!article || restoredArticleRef.current === article.id) return
+    const saved = progressById[article.id]
+    if (!saved || saved.progress < 0.04 || saved.progress >= 0.94) return
+    restoredArticleRef.current = article.id
+    const timer = window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-paragraph-index="${saved.paragraphIndex}"]`
+      )
+      if (!target) return
+      const top = target.getBoundingClientRect().top + window.scrollY - 130
+      window.scrollTo({ top, behavior: 'smooth' })
+    }, 280)
+    return () => window.clearTimeout(timer)
+  }, [article?.id, progressById])
+
+  useEffect(() => {
+    if (speech.activeIndex < 0) return
+    const node = document.querySelector<HTMLElement>(
+      `[data-global-sentence="${speech.activeIndex}"]`
+    )
+    node?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [speech.activeIndex])
+
+  useEffect(() => {
+    if (!article) return
+    readingMetaRef.current = {
+      articleId: article.id,
+      paragraphs: article.paragraphs,
+      queue,
+      activeIndex: speech.activeIndex
+    }
+  }, [article, queue, speech.activeIndex])
+
+  const calculateReadingPosition = useCallback(() => {
+    const scrollable = Math.max(
+      1,
+      document.documentElement.scrollHeight - window.innerHeight
+    )
+    const progress = Math.min(1, Math.max(0, window.scrollY / scrollable))
+    const paragraphNodes = Array.from(
+      document.querySelectorAll<HTMLElement>('.reader-paragraph')
+    )
+    let paragraphIndex = 0
+    for (const node of paragraphNodes) {
+      if (node.getBoundingClientRect().top <= window.innerHeight * 0.42) {
+        paragraphIndex = Number(node.dataset.paragraphIndex ?? 0)
+      } else {
+        break
+      }
+    }
+    return { progress, paragraphIndex }
+  }, [])
+
+  const persistReadingProgress = useCallback(
+    async (refreshAfter = false) => {
+      const meta = readingMetaRef.current
+      if (!meta.articleId) return
+      const { progress, paragraphIndex } = calculateReadingPosition()
+      const sentenceIndex =
+        meta.activeIndex >= 0
+          ? meta.queue[meta.activeIndex]?.sentenceIndex ?? 0
+          : 0
+      await saveProgress({
+        articleId: meta.articleId,
+        progress: Number(progress.toFixed(4)),
+        paragraphIndex,
+        sentenceIndex,
+        updatedAt: new Date().toISOString(),
+        completed: progress >= 0.94
+      })
+      if (refreshAfter) await refreshUserData()
+    },
+    [calculateReadingPosition, refreshUserData]
+  )
+
+  useEffect(() => {
+    if (!article) return
+    const onScroll = () => {
+      const { progress } = calculateReadingPosition()
+      setScrollPercent(progress)
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = window.setTimeout(() => {
+        void persistReadingProgress(false)
+      }, 800)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+      void persistReadingProgress(true)
+    }
+  }, [article?.id, calculateReadingPosition, persistReadingProgress])
+
+  const ensureDictionary = useCallback(() => {
+    if (dictionaryIndex || dictionaryLoading || dictionaryAttempted) return
+    setDictionaryLoading(true)
+    setDictionaryAttempted(true)
+    loadDictionaryIndex()
+      .then((index) => setDictionaryIndex(index))
+      .catch(() => showToast('离线词典加载失败，可继续使用 AI 语境释义'))
+      .finally(() => setDictionaryLoading(false))
+  }, [dictionaryAttempted, dictionaryIndex, dictionaryLoading, showToast])
+
+  const changeMode = useCallback(
+    (mode: DisplayMode) => {
+      void updateSettings({ displayMode: mode })
+      if (mode !== 'original') ensureDictionary()
+    },
+    [ensureDictionary, updateSettings]
+  )
+
+  async function generateTranslations(force = false) {
+    if (!article) return
+    if (!settings.workerUrl.trim() || !settings.accessPasscode.trim()) {
+      showToast('请先在设置中填写 Worker 地址和访问口令')
+      return
+    }
+    setTranslationBusy(true)
+    setTranslationError('')
+    const total = article.paragraphs.length
+    setTranslationProgress({ done: 0, total })
+    try {
+      await translateMissingParagraphs(
+        article,
+        force ? {} : translations,
+        {
+          workerUrl: settings.workerUrl,
+          accessPasscode: settings.accessPasscode
+        },
+        {
+          force,
+          onProgress: (done, progressTotal) =>
+            setTranslationProgress({ done, total: progressTotal })
+        }
+      )
+      showToast(force ? '参考译文已更新' : '参考译文已生成并缓存')
+    } catch (caught) {
+      setTranslationError(
+        caught instanceof Error ? caught.message : '译文生成失败，请稍后重试。'
+      )
+    } finally {
+      const stored = await getTranslations(article.id)
+      setTranslations(stored)
+      setTranslationBusy(false)
+      setTranslationProgress(null)
+    }
+  }
+
+  function openNote(anchor: NoteAnchor | null = null) {
+    setNotesAnchor(anchor)
+    setNotesOpen(true)
+  }
+
+  if (loading) return <LoadingState label="正在打开文章…" />
+  if (!article) {
+    return (
+      <div className="page">
+        <ErrorState
+          title="这篇文章不在本机文章库中"
+          message="它可能来自尚未同步的内容库，或是一个已移除的个人导入。"
+          action={
+            <Link className="button button--primary" to="/library">
+              返回文章库
+            </Link>
+          }
+        />
+      </div>
+    )
+  }
+
+  const favorite = favoriteIds.has(article.id)
+  const missingTranslations = article.paragraphs.filter(
+    (_, index) => !translations[index]?.trim()
+  ).length
+  const translationComplete = missingTranslations === 0
+  const relayConfigured =
+    Boolean(settings.workerUrl.trim()) && Boolean(settings.accessPasscode.trim())
+  const mode = settings.displayMode
+  const length = getArticleLength(article.wordCount)
+
+  return (
+    <div className="reader-page" data-topic={article.topic}>
+      <header className="reader-topbar">
+        <button type="button" className="reader-back" onClick={() => navigate(-1)}>
+          <ArrowLeft size={18} /> 返回
+        </button>
+        <div className="reader-topbar__title">
+          <span>{article.source.name}</span>
+          <ChevronRight size={14} />
+          <span>{article.section}</span>
+        </div>
+        <div className="reader-topbar__actions">
+          <button
+            type="button"
+            className={`reader-action ${favorite ? 'is-active' : ''}`}
+            onClick={() => void toggleFavorite(article.id)}
+            aria-pressed={favorite}
+            aria-label={favorite ? '取消收藏' : '收藏文章'}
+          >
+            <Bookmark size={18} fill={favorite ? 'currentColor' : 'none'} />
+            <span>{favorite ? '已收藏' : '收藏'}</span>
+          </button>
+          <button
+            type="button"
+            className="reader-action"
+            onClick={() => openNote()}
+            aria-label={`笔记${notesForArticle.length ? ` ${notesForArticle.length}` : ''}`}
+          >
+            <NotebookPen size={18} />
+            <span>笔记 {notesForArticle.length ? notesForArticle.length : ''}</span>
+          </button>
+          <button
+            type="button"
+            className="reader-action reader-action--speak"
+            onClick={speech.resume}
+            aria-label="开始朗读"
+          >
+            <Headphones size={18} />
+            <span>朗读</span>
+          </button>
+        </div>
+        <div className="reader-topbar__progress" aria-hidden="true">
+          <span style={{ width: `${Math.max(2, scrollPercent * 100)}%` }} />
+        </div>
+      </header>
+
+      <article className="reader-article">
+        <header className="reader-article__header">
+          <div className="reader-kicker">
+            <span className="topic-pill">{TOPIC_META[article.topic].label}</span>
+            <span className={`kind-badge kind-badge--${article.kind}`}>
+              {article.kind === 'full' ? <FileText size={14} /> : <Sparkles size={14} />}
+              {article.kind === 'full' ? '全文精读' : '摘要速读'}
+            </span>
+            {article.imported && <span className="imported-badge">个人导入</span>}
+          </div>
+          <h1>{article.title}</h1>
+          {article.deck && <p className="reader-article__deck">{article.deck}</p>}
+          <div className="reader-byline">
+            <span className="source-avatar">{article.source.name.charAt(0)}</span>
+            <div>
+              <strong>{article.author || article.source.name}</strong>
+              <span>
+                {article.source.name} · {formatDate(article.publishedAt)}
+              </span>
+            </div>
+            <div className="reader-byline__stats">
+              <span>
+                <Clock3 size={15} /> {getLengthLabel(length)} · {article.readingMinutes} 分钟
+              </span>
+              <span>{article.wordCount} 词</span>
+            </div>
+          </div>
+
+          <div className="reader-modebar">
+            <div className="mode-switch" aria-label="阅读语言模式">
+              {(
+                [
+                  ['original', '原文'],
+                  ['bilingual', '双语'],
+                  ['translation', '译文']
+                ] as Array<[DisplayMode, string]>
+              ).map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  className={mode === value ? 'is-active' : ''}
+                  aria-pressed={mode === value}
+                  onClick={() => changeMode(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="reader-modebar__hint">
+              <Languages size={16} />
+              点任意英文词可查释义；暖黄色只标记当前选中的词
+            </div>
+          </div>
+
+          {article.kind === 'brief' && (
+            <aside className="brief-notice">
+              <BookOpen size={20} />
+              <p>
+                <strong>这是“摘要速读”。</strong>
+                该来源的公开订阅只提供了摘要文字，因此这里完整保留订阅实际提供的内容；没有越过来源页面抓取或绕过付费墙。
+              </p>
+            </aside>
+          )}
+
+          {mode !== 'original' && (
+            <section className={`translation-banner ${translationError ? 'has-error' : ''}`}>
+              <div className="translation-banner__icon">
+                <Bot size={22} />
+              </div>
+              <div className="translation-banner__copy">
+                <strong>
+                  {translationBusy
+                    ? `正在生成参考译文 ${translationProgress?.done ?? 0}/${translationProgress?.total ?? article.paragraphs.length}`
+                    : translationComplete
+                      ? '参考译文已保存在本机'
+                      : '需要生成 DeepSeek 参考译文'}
+                </strong>
+                <p>
+                  {translationComplete
+                    ? '译文按段缓存，之后离线也能查看。AI 译文用于理解与学习，不等同于出版方官方译本。'
+                    : relayConfigured
+                      ? `还有 ${missingTranslations} 段未翻译。只翻译缺少的段落，已缓存内容不会重复计费。`
+                      : '请先前往设置填写 Cloudflare Worker 地址和访问口令；密钥不会保存在网页里。'}
+                </p>
+                {translationBusy && translationProgress && (
+                  <div className="translation-progress">
+                    <span
+                      style={{
+                        width: `${(translationProgress.done / Math.max(1, translationProgress.total)) * 100}%`
+                      }}
+                    />
+                  </div>
+                )}
+                {translationError && <p className="translation-banner__error">{translationError}</p>}
+              </div>
+              <div className="translation-banner__actions">
+                {!relayConfigured && !translationComplete ? (
+                  <Link to="/settings" className="button button--primary button--small">
+                    去配置
+                  </Link>
+                ) : translationComplete ? (
+                  <button
+                    type="button"
+                    className="button button--soft button--small"
+                    disabled={translationBusy}
+                    onClick={() => void generateTranslations(true)}
+                  >
+                    <RefreshCw size={15} /> 重新翻译
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button button--primary button--small"
+                    disabled={translationBusy}
+                    onClick={() => void generateTranslations(false)}
+                  >
+                    {translationBusy ? (
+                      <LoaderCircle size={16} className="spin" />
+                    ) : (
+                      <Sparkles size={16} />
+                    )}
+                    {translationError ? '重试' : '生成译文'}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+        </header>
+
+        <div className="reader-body">
+          {article.paragraphs.map((paragraph, paragraphIndex) => (
+            <ReaderParagraph
+              key={`${article.id}-${paragraphIndex}`}
+              article={article}
+              paragraph={paragraph}
+              paragraphIndex={paragraphIndex}
+              startGlobalIndex={paragraphStarts[paragraphIndex] ?? 0}
+              mode={mode}
+              translation={translations[paragraphIndex]}
+              activeGlobalIndex={speech.activeIndex}
+              selectedOccurrence={selectedWord?.occurrenceKey ?? null}
+              vocabularyWords={vocabularyWords}
+              onWordClick={(selection) => {
+                if (!dictionaryIndex && !dictionaryLoading && !dictionaryAttempted) {
+                  ensureDictionary()
+                }
+                setSelectedWord(selection)
+              }}
+              onPlayFrom={speech.playFrom}
+            />
+          ))}
+        </div>
+
+        <footer className="reader-source-card">
+          <div className="reader-source-card__mark">{article.source.name.charAt(0)}</div>
+          <div>
+            <span>来源与使用说明</span>
+            <h2>{article.source.name}</h2>
+            <p>{article.license}</p>
+            <p className="reader-source-card__rights">{article.source.rights}</p>
+          </div>
+          <div className="reader-source-card__actions">
+            {!article.imported && (
+              <a
+                href={article.url}
+                target="_blank"
+                rel="noreferrer"
+                className="button button--primary"
+              >
+                查看来源页面 <ExternalLink size={16} />
+              </a>
+            )}
+            <button
+              type="button"
+              className="button button--soft"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            >
+              回到顶部
+            </button>
+          </div>
+        </footer>
+      </article>
+
+      <SpeechPlayer
+        queue={queue}
+        status={speech.status}
+        activeIndex={speech.activeIndex}
+        rate={settings.speechRate}
+        voiceName={speech.selectedVoice?.name}
+        onPlay={speech.resume}
+        onPause={speech.pause}
+        onStop={speech.stop}
+        onPrevious={speech.previous}
+        onNext={speech.next}
+        onRateChange={(speechRate) => void updateSettings({ speechRate })}
+      />
+
+      <WordLookupPanel
+        articleId={article.id}
+        articleTitle={article.title}
+        selection={selectedWord}
+        dictionaryIndex={dictionaryIndex}
+        dictionaryLoading={dictionaryLoading}
+        settings={settings}
+        onClose={() => setSelectedWord(null)}
+        onReadSentence={(globalIndex) => {
+          setSelectedWord(null)
+          speech.playFrom(globalIndex)
+        }}
+        onAddNote={(anchor) => {
+          setSelectedWord(null)
+          openNote(anchor)
+        }}
+        onDataChanged={refreshUserData}
+        showToast={showToast}
+      />
+
+      <NotesDrawer
+        open={notesOpen}
+        article={article}
+        notes={notesForArticle}
+        initialAnchor={notesAnchor}
+        onClose={() => setNotesOpen(false)}
+        onDataChanged={refreshUserData}
+        showToast={showToast}
+      />
+    </div>
+  )
+}

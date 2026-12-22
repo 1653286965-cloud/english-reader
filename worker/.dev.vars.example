@@ -1,0 +1,4 @@
+# Copy this file to worker/.dev.vars for local Wrangler development only.
+# Never commit the real file or paste real values into chat.
+DEEPSEEK_API_KEY=replace-with-your-deepseek-api-key
+ACCESS_PASSCODE=choose-a-long-random-passcode-for-yourself

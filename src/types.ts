@@ -1,0 +1,166 @@
+export type Topic =
+  | 'world'
+  | 'business'
+  | 'technology'
+  | 'science'
+  | 'culture'
+  | 'environment'
+  | 'health'
+  | 'education'
+
+export type ArticleKind = 'full' | 'brief'
+export type ArticleLength = 'short' | 'medium' | 'long'
+
+export interface ArticleSource {
+  id: string
+  name: string
+  homepage: string
+  rights: string
+}
+
+export interface Article {
+  id: string
+  title: string
+  deck?: string
+  source: ArticleSource
+  section: string
+  topic: Topic
+  publishedAt: string
+  ingestedAt: string
+  kind: ArticleKind
+  url: string
+  author?: string
+  imageUrl?: string
+  wordCount: number
+  readingMinutes: number
+  paragraphs: string[]
+  summary?: string
+  tags: string[]
+  license: string
+  featured?: boolean
+  imported?: boolean
+  contentHash: string
+}
+
+export interface LibraryFile {
+  schemaVersion: 1
+  generatedAt: string
+  articles: Article[]
+}
+
+export type DisplayMode = 'original' | 'bilingual' | 'translation'
+
+export interface ReaderSettings {
+  workerUrl: string
+  accessPasscode: string
+  voiceURI: string
+  speechRate: number
+  displayMode: DisplayMode
+}
+
+export interface ReadingProgress {
+  articleId: string
+  progress: number
+  paragraphIndex: number
+  sentenceIndex: number
+  updatedAt: string
+  completed: boolean
+}
+
+export interface FavoriteRecord {
+  articleId: string
+  createdAt: string
+}
+
+export interface VocabularyEntry {
+  id: string
+  word: string
+  displayWord: string
+  phonetic?: string
+  partOfSpeech?: string
+  definitionZh: string
+  contextualMeaning?: string
+  collocation?: string
+  example?: string
+  articleId: string
+  articleTitle: string
+  sentence: string
+  createdAt: string
+  lastSeenAt: string
+  lookupCount: number
+  mastered: boolean
+}
+
+export interface LookupRecord {
+  id: string
+  word: string
+  articleId: string
+  sentence: string
+  definitionZh: string
+  source: 'local' | 'contextual'
+  lookedUpAt: string
+}
+
+export interface NoteAnchor {
+  paragraphIndex: number
+  sentenceIndex?: number
+  word?: string
+  quote: string
+}
+
+export interface NoteRecord {
+  id: string
+  articleId: string
+  anchor: NoteAnchor
+  text: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TranslationRecord {
+  articleId: string
+  paragraphIndex: number
+  sourceHash: string
+  textZh: string
+  model: string
+  createdAt: string
+}
+
+export interface DictionaryEntry {
+  word: string
+  phonetic?: string
+  translation: string
+  definition?: string
+  exchange?: string
+  tags?: string
+}
+
+export interface ContextualExplanation {
+  word: string
+  contextualMeaning: string
+  partOfSpeech: string
+  collocation?: string
+  explanation?: string
+  example?: string
+}
+
+export interface BackupPayload {
+  schemaVersion: 1
+  app: 'english-reader'
+  exportedAt: string
+  data: {
+    articles: Article[]
+    progress: ReadingProgress[]
+    favorites: FavoriteRecord[]
+    vocabulary: VocabularyEntry[]
+    lookups: LookupRecord[]
+    notes: NoteRecord[]
+    translations: TranslationRecord[]
+  }
+}
+
+export interface AppPreferences {
+  voiceURI: string
+  speechRate: number
+  displayMode: DisplayMode
+}

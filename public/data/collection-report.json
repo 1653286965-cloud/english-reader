@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22T14:34:15.805Z",
+  "minTarget": 60,
+  "articleCount": 120,
+  "sourceCount": 4,
+  "fullCount": 13,
+  "briefCount": 107,
+  "feeds": [
+    {
+      "source": "guardian",
+      "url": "https://www.theguardian.com/world/rss",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "guardian",
+      "url": "https://www.theguardian.com/business/rss",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "guardian",
+      "url": "https://www.theguardian.com/technology/rss",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "guardian",
+      "url": "https://www.theguardian.com/science/rss",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "guardian",
+      "url": "https://www.theguardian.com/culture/rss",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "the-conversation",
+      "url": "https://theconversation.com/articles.atom",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "science-daily",
+      "url": "https://www.sciencedaily.com/rss/top/science.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "science-daily",
+      "url": "https://www.sciencedaily.com/rss/top/technology.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "science-daily",
+      "url": "https://www.sciencedaily.com/rss/health_medicine.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "science-daily",
+      "url": "https://www.sciencedaily.com/rss/top/environment.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "science-daily",
+      "url": "https://www.sciencedaily.com/rss/top/society.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "un-news",
+      "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+      "ok": true,
+      "itemCount": 30
+    },
+    {
+      "source": "voa-learning-english",
+      "url": "https://learningenglish.voanews.com/api/zq$omekvi_",
+      "ok": false,
+      "error": "fetch failed",
+      "itemCount": 0
+    },
+    {
+      "source": "nasa",
+      "url": "https://www.nasa.gov/feed/",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "nasa",
+      "url": "https://www.nasa.gov/earth/feed/",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "nasa",
+      "url": "https://www.nasa.gov/technology/feed/",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "nasa",
+      "url": "https://www.nasa.gov/humans-in-space/feed/",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "nasa",
+      "url": "https://science.nasa.gov/feed/",
+      "ok": true,
+      "itemCount": 9
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1001/rss.xml",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1004/rss.xml",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1006/rss.xml",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1019/rss.xml",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1032/rss.xml",
+      "ok": true,
+      "itemCount": 10
+    },
+    {
+      "source": "npr",
+      "url": "https://feeds.npr.org/1048/rss.xml",
+      "ok": true,
+      "itemCount": 9
+    }
+  ]
+}
