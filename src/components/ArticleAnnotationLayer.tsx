@@ -596,6 +596,7 @@ export function ArticleAnnotationLayer({
         ref={surfaceRef}
         className={`article-annotation-surface ${enabled ? 'is-enabled' : ''}`}
         data-tool={enabled ? tool : 'view'}
+        data-input-revision="v3"
         viewBox={viewBox}
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"

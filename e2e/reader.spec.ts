@@ -222,6 +222,9 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
 
   const surface = page.locator('.article-annotation-surface')
   await expect(surface).toBeVisible()
+  await expect(surface).toHaveCSS('touch-action', 'none')
+  await expect(surface).toHaveAttribute('data-input-revision', 'v3')
+  await expect(toolbar).toContainText('手写 v3')
   const firstText = page.locator('.reader-paragraph__text').first()
   await firstText.scrollIntoViewIfNeeded()
 
