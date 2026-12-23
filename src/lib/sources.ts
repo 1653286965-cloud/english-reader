@@ -68,8 +68,6 @@ const SOURCE_CLASSIFICATION: Record<
   'al-jazeera': { sourceType: 'news', region: 'middle-east' },
   dw: { sourceType: 'news', region: 'europe' },
   'france-24': { sourceType: 'news', region: 'europe' },
-  cbc: { sourceType: 'news', region: 'north-america' },
-  'nhk-world': { sourceType: 'news', region: 'asia-pacific' },
   'personal-import': { sourceType: 'personal' }
 }
 

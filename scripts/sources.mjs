@@ -263,37 +263,5 @@ export const SOURCES = [
         topic: 'world'
       }
     ]
-  },
-  {
-    id: 'cbc',
-    name: 'CBC World',
-    homepage: 'https://www.cbc.ca/news/world',
-    sourceType: 'news',
-    region: 'north-america',
-    rights: RIGHTS_FEED_ONLY,
-    license: 'CBC 公开 RSS；版权归 Canadian Broadcasting Corporation。',
-    feeds: [
-      {
-        url: 'https://www.cbc.ca/webfeed/rss/rss-world',
-        section: 'World',
-        topic: 'world'
-      }
-    ]
-  },
-  {
-    id: 'nhk-world',
-    name: 'NHK World-Japan',
-    homepage: 'https://www3.nhk.or.jp/nhkworld/en/news/',
-    sourceType: 'news',
-    region: 'asia-pacific',
-    rights: RIGHTS_FEED_ONLY,
-    license: 'NHK World-Japan 公开 RSS；版权归 NHK。',
-    feeds: [
-      {
-        url: 'https://www3.nhk.or.jp/nhkworld/en/news/rss/all.xml',
-        section: 'International',
-        topic: 'world'
-      }
-    ]
   }
 ]

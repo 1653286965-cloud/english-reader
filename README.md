@@ -34,8 +34,6 @@
 - Al Jazeera English
 - DW World
 - France 24
-- CBC World
-- NHK World-Japan
 
 每条内容都保留来源 URL、版权说明与许可标签。采集器不会绕过付费墙，也不会用抓取页面替代来源只通过订阅提供的摘要。某个订阅暂时超时只会被跳过，不会让整次更新失败。
 
