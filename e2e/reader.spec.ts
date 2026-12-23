@@ -223,8 +223,8 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   const surface = page.locator('.article-annotation-surface')
   await expect(surface).toBeVisible()
   await expect(surface).toHaveCSS('touch-action', 'none')
-  await expect(surface).toHaveAttribute('data-input-revision', 'v4')
-  await expect(toolbar).toContainText('手写 v4')
+  await expect(surface).toHaveAttribute('data-input-revision', 'v5')
+  await expect(toolbar).toContainText('手写 v5')
   await expect(page.locator('.annotation-input-status')).toContainText('等待落笔')
   await expect
     .poll(async () =>
@@ -278,12 +278,27 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
         clientY: window.innerHeight - 250
       })
     )
-    svg.dispatchEvent(new PointerEvent('pointerup', { ...options, clientY: window.innerHeight - 250 }))
   })
+  await expect(page.locator('html')).toHaveAttribute('style', /scroll-behavior:\s*auto/)
   await expect
     .poll(async () => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(scrollBeforeTouchPan + 80)
   await expect(page.locator('.annotation-stroke')).toHaveCount(0)
+  await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
+    svg.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        composed: true,
+        pointerId: 82,
+        pointerType: 'touch',
+        clientX: 180,
+        clientY: window.innerHeight - 250
+      })
+    )
+  })
+  await expect(page.locator('html')).not.toHaveAttribute('style', /scroll-behavior/)
+  await expect(page.locator('.annotation-input-status')).toContainText('手指滚动完成')
 
   await page.evaluate(() => {
     const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!

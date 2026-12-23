@@ -836,7 +836,7 @@ export function ReaderPage() {
 
             <span className="annotation-pencil-hint">
               <PenLine size={15} />
-              手写 v4 · 全文连续涂画 · 双指撤销 · 三指重做 · 仅 Apple Pencil 落笔
+              手写 v5 · 全文连续涂画 · 双指撤销 · 三指重做 · 仅 Apple Pencil 落笔
             </span>
 
             <div className="annotation-toolbar__actions">

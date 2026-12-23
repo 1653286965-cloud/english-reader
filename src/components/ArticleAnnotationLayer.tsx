@@ -59,9 +59,6 @@ interface PixelPoint {
 }
 
 interface TouchPanState {
-  lastTime: number
-  velocity: number
-  moved: boolean
   blocked: boolean
 }
 
@@ -160,27 +157,21 @@ export function ArticleAnnotationLayer({
   const circleStartRef = useRef<PixelPoint | null>(null)
   const activeTouchesRef = useRef(new Map<number, PixelPoint>())
   const touchPanRef = useRef<TouchPanState | null>(null)
-  const momentumFrameRef = useRef<number | null>(null)
+  const savedScrollBehaviorRef = useRef<string | null>(null)
   const [layout, setLayout] = useState<CanvasLayout>(EMPTY_LAYOUT)
   const [draft, setDraft] = useState<AnnotationPoint[]>([])
   const [inputStatus, setInputStatus] = useState('')
 
   useEffect(() => {
     if (!enabled) {
-      if (momentumFrameRef.current !== null) {
-        window.cancelAnimationFrame(momentumFrameRef.current)
-        momentumFrameRef.current = null
-      }
       activeTouchesRef.current.clear()
       touchPanRef.current = null
+      restoreSmoothScroll()
     }
     return () => {
-      if (momentumFrameRef.current !== null) {
-        window.cancelAnimationFrame(momentumFrameRef.current)
-        momentumFrameRef.current = null
-      }
       activeTouchesRef.current.clear()
       touchPanRef.current = null
+      restoreSmoothScroll()
     }
   }, [enabled])
 
@@ -197,7 +188,7 @@ export function ArticleAnnotationLayer({
     surface?.addEventListener('touchmove', blockNativeTouchScroll, {
       passive: false
     })
-    setInputStatus('手写 v4 · 等待落笔')
+    setInputStatus('手写 v5 · 等待落笔')
     return () => {
       document.documentElement.classList.remove('is-annotation-drawing')
       surface?.removeEventListener('touchmove', blockNativeTouchScroll)
@@ -325,64 +316,40 @@ export function ArticleAnnotationLayer({
     return point ? { point, pixel } : null
   }
 
-  function stopMomentum() {
-    if (momentumFrameRef.current === null) return
-    window.cancelAnimationFrame(momentumFrameRef.current)
-    momentumFrameRef.current = null
+  function suspendSmoothScroll() {
+    if (savedScrollBehaviorRef.current !== null) return
+    const root = document.documentElement
+    savedScrollBehaviorRef.current = root.style.scrollBehavior
+    root.style.scrollBehavior = 'auto'
   }
 
-  function startMomentum(velocity: number) {
-    stopMomentum()
-    let nextVelocity = Math.max(-2.2, Math.min(2.2, velocity))
-    if (Math.abs(nextVelocity) < 0.08) return
-    let lastTime = performance.now()
-    const step = (time: number) => {
-      if (!enabled) {
-        momentumFrameRef.current = null
-        return
-      }
-      const elapsed = Math.min(24, Math.max(1, time - lastTime))
-      lastTime = time
-      window.scrollBy({
-        top: nextVelocity * elapsed,
-        left: 0,
-        behavior: 'instant'
-      })
-      nextVelocity *= Math.pow(0.94, elapsed / 16.67)
-      if (Math.abs(nextVelocity) < 0.025) {
-        momentumFrameRef.current = null
-        return
-      }
-      momentumFrameRef.current = window.requestAnimationFrame(step)
-    }
-    momentumFrameRef.current = window.requestAnimationFrame(step)
+  function restoreSmoothScroll() {
+    if (savedScrollBehaviorRef.current === null) return
+    document.documentElement.style.scrollBehavior =
+      savedScrollBehaviorRef.current
+    savedScrollBehaviorRef.current = null
   }
 
   function clearTouchPan() {
     activeTouchesRef.current.clear()
     touchPanRef.current = null
+    restoreSmoothScroll()
   }
 
   function beginTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
     // A resting palm must never move the page while the Pencil is drawing.
     if (drawingRef.current) return
-    setInputStatus(`触摸输入 · ${event.pointerType}`)
-    stopMomentum()
+    setInputStatus('手指滚动')
     const touches = activeTouchesRef.current
     touches.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY
     })
     if (touches.size === 1) {
-      touchPanRef.current = {
-        lastTime: event.timeStamp || performance.now(),
-        velocity: 0,
-        moved: false,
-        blocked: false
-      }
+      touchPanRef.current = { blocked: false }
+      suspendSmoothScroll()
     } else if (touchPanRef.current) {
       touchPanRef.current.blocked = true
-      touchPanRef.current.velocity = 0
     }
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -395,7 +362,6 @@ export function ArticleAnnotationLayer({
     const touches = activeTouchesRef.current
     const previous = touches.get(event.pointerId)
     if (!previous) return
-    const time = event.timeStamp || performance.now()
     touches.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY
@@ -412,38 +378,22 @@ export function ArticleAnnotationLayer({
     const deltaY = previous.y - event.clientY
     if (Math.abs(deltaY) < 0.01) return
     event.preventDefault()
-    window.scrollBy({ top: deltaY, left: 0, behavior: 'instant' })
-    const elapsed = Math.max(1, time - pan.lastTime)
-    const instantVelocity = deltaY / elapsed
-    pan.velocity = pan.velocity * 0.62 + instantVelocity * 0.38
-    pan.lastTime = time
-    if (Math.abs(deltaY) > 0.25) pan.moved = true
+    // The root's smooth scrolling is suspended for the whole touch gesture,
+    // so every pointer move maps to exactly the same immediate scroll delta.
+    window.scrollBy(0, deltaY)
   }
 
-  function endTouchPan(
-    event: ReactPointerEvent<SVGSVGElement>,
-    allowMomentum: boolean
-  ) {
+  function endTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
     const touches = activeTouchesRef.current
     if (!touches.has(event.pointerId)) return
-    const pan = touchPanRef.current
-    const wasSinglePan =
-      touches.size === 1 && Boolean(pan) && !pan?.blocked
-    const momentum = pan?.velocity ?? 0
-    const moved = pan?.moved ?? false
     touches.delete(event.pointerId)
     if (touches.size === 0) {
       touchPanRef.current = null
-      if (wasSinglePan && allowMomentum && moved) {
-        startMomentum(momentum)
-      }
+      restoreSmoothScroll()
+      setInputStatus('手指滚动完成')
       return
     }
-    if (pan) {
-      pan.blocked = true
-      pan.velocity = 0
-      pan.moved = false
-    }
+    if (touchPanRef.current) touchPanRef.current.blocked = true
   }
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
@@ -454,7 +404,6 @@ export function ArticleAnnotationLayer({
     }
     if (!isPencilDrawingPointer(event.pointerType)) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
-    stopMomentum()
     if (activeTouchesRef.current.size > 0) clearTouchPan()
     if (layout.paragraphs.length === 0 || layout.width <= 0 || layout.height <= 0) {
       return
@@ -595,7 +544,7 @@ export function ArticleAnnotationLayer({
 
   function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
     if (event.pointerType === 'touch') {
-      endTouchPan(event, true)
+      endTouchPan(event)
       return
     }
     finishStroke(event)
@@ -603,7 +552,7 @@ export function ArticleAnnotationLayer({
 
   function handlePointerCancel(event: ReactPointerEvent<SVGSVGElement>) {
     if (event.pointerType === 'touch') {
-      endTouchPan(event, false)
+      endTouchPan(event)
       return
     }
     if (drawingRef.current) {
@@ -628,7 +577,7 @@ export function ArticleAnnotationLayer({
         ref={surfaceRef}
         className={`article-annotation-surface ${enabled ? 'is-enabled' : ''}`}
         data-tool={enabled ? tool : 'view'}
-        data-input-revision="v4"
+        data-input-revision="v5"
         viewBox={viewBox}
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"
