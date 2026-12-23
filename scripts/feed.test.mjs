@@ -14,6 +14,8 @@ const source = {
   homepage: 'https://www.sciencedaily.com/',
   rights: '公开 RSS 摘要；版权归 ScienceDaily 及原作者。',
   license: '公开 RSS 摘要，仅作个人学习。',
+  sourceType: 'aggregator',
+  region: 'north-america',
   defaultTopic: 'science',
   feeds: []
 }
@@ -122,6 +124,10 @@ describe('feed collection', () => {
     expect(full.kind).toBe('full')
     expect(full.url).toBe('https://example.com/report')
     expect(full.paragraphs.length).toBeGreaterThan(0)
+    expect(full.source).toMatchObject({
+      sourceType: 'aggregator',
+      region: 'north-america'
+    })
     expect(brief.kind).toBe('brief')
     expect(brief.summary).toContain('central finding')
     expect(brief.license).toContain('RSS')

@@ -534,6 +534,51 @@ p {
   letter-spacing: 0.04em;
 }
 
+.source-type-badge {
+  display: inline-flex;
+  min-height: 23px;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid #cbdfe1;
+  border-radius: 99px;
+  color: #265c6d;
+  background: #e7f2f3;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.source-type-badge--official {
+  color: #25634f;
+  border-color: #bcdccd;
+  background: #e4f2ec;
+}
+
+.source-type-badge--analysis {
+  color: #654b8d;
+  border-color: #d7c8e8;
+  background: #f0eaf7;
+}
+
+.source-type-badge--aggregator {
+  color: #805a18;
+  border-color: #e6d3a7;
+  background: #fbf1d9;
+}
+
+.source-type-badge--learning {
+  color: #2d5f89;
+  border-color: #c5d8ea;
+  background: #e8f1f9;
+}
+
+.source-type-badge--personal {
+  color: #64727a;
+  border-color: #d5dadd;
+  background: #f0f2f3;
+}
+
 .kind-badge {
   display: inline-flex;
   align-items: center;

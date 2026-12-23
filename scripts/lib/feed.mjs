@@ -190,7 +190,9 @@ export function toArticle(
       id: source.id,
       name: source.name,
       homepage: source.homepage,
-      rights: source.rights
+      rights: source.rights,
+      sourceType: source.sourceType,
+      region: source.region
     },
     section,
     topic,

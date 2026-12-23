@@ -95,7 +95,8 @@ export function ImportPage() {
         id: 'personal-import',
         name: articleSource || '个人导入',
         homepage: hostname ? `https://${hostname}` : '',
-        rights: '用户在本机导入的私人阅读内容，不上传题库或公共服务器。'
+        rights: '用户在本机导入的私人阅读内容，不上传题库或公共服务器。',
+        sourceType: 'personal'
       },
       section: '个人导入',
       topic,

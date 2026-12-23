@@ -79,6 +79,12 @@ import {
   TOPIC_META
 } from '../lib/presentation'
 import {
+  getSourceRegion,
+  getSourceType,
+  SOURCE_REGION_META,
+  SOURCE_TYPE_META
+} from '../lib/sources'
+import {
   buildSpeechQueue
 } from '../lib/speech'
 import { splitSentences, tokenizeText } from '../lib/text'
@@ -742,6 +748,9 @@ export function ReaderPage() {
   const brushControlDisabled =
     annotationTool === 'sticky' || annotationTool === 'eraser'
   const previewDiameter = Math.max(2, Math.min(24, activeStrokeWidth))
+  const sourceType = getSourceType(article.source)
+  const sourceRegion = getSourceRegion(article.source)
+  const sourceTypeMeta = SOURCE_TYPE_META[sourceType]
 
   return (
     <div className="reader-page" data-topic={article.topic}>
@@ -961,6 +970,12 @@ export function ReaderPage() {
         <header className="reader-article__header">
           <div className="reader-kicker">
             <span className="topic-pill">{TOPIC_META[article.topic].label}</span>
+            <span
+              className={`source-type-badge source-type-badge--${sourceType}`}
+              title={sourceTypeMeta.description}
+            >
+              {sourceTypeMeta.label}
+            </span>
             <span className={`kind-badge kind-badge--${article.kind}`}>
               {article.kind === 'full' ? <FileText size={14} /> : <Sparkles size={14} />}
               {article.kind === 'full' ? '全文精读' : '摘要速读'}
@@ -1140,6 +1155,12 @@ export function ReaderPage() {
           <div>
             <span>来源与使用说明</span>
             <h2>{article.source.name}</h2>
+            <p className="reader-source-card__classification">
+              来源属性：{sourceTypeMeta.label}
+              {sourceRegion
+                ? ` · 机构所在地区：${SOURCE_REGION_META[sourceRegion].label}`
+                : ''}
+            </p>
             <p>{article.license}</p>
             <p className="reader-source-card__rights">{article.source.rights}</p>
           </div>

@@ -23,6 +23,7 @@ import {
   todayLabel,
   TOPIC_META
 } from '../lib/presentation'
+import { getSourceType, SOURCE_TYPE_META } from '../lib/sources'
 import type { ArticleLength, Topic } from '../types'
 
 const TOPICS: Topic[] = [
@@ -173,7 +174,10 @@ export function HomePage() {
             <div className="featured-story__meta">
               <span>{TOPIC_META[featured.topic].label}</span>
               <i />
-              <span>{featured.source.name}</span>
+              <span>
+                {featured.source.name} ·{' '}
+                {SOURCE_TYPE_META[getSourceType(featured.source)].short}
+              </span>
               <i />
               <span>{formatRelativeDate(featured.publishedAt)}</span>
             </div>

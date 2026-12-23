@@ -10,12 +10,29 @@ export type Topic =
 
 export type ArticleKind = 'full' | 'brief'
 export type ArticleLength = 'short' | 'medium' | 'long'
+export type SourceType =
+  | 'official'
+  | 'news'
+  | 'analysis'
+  | 'aggregator'
+  | 'learning'
+  | 'personal'
+export type SourceRegion =
+  | 'global'
+  | 'europe'
+  | 'north-america'
+  | 'middle-east'
+  | 'asia-pacific'
+  | 'africa'
+  | 'south-america'
 
 export interface ArticleSource {
   id: string
   name: string
   homepage: string
   rights: string
+  sourceType?: SourceType
+  region?: SourceRegion
 }
 
 export interface Article {

@@ -6,7 +6,18 @@ import { EmptyState, LoadingState } from '../components/States'
 import { useApp } from '../context/AppContext'
 import { filterArticles } from '../lib/library'
 import { TOPIC_META } from '../lib/presentation'
-import type { ArticleLength, Topic } from '../types'
+import {
+  getSourceRegion,
+  getSourceType,
+  SOURCE_REGION_META,
+  SOURCE_TYPE_META
+} from '../lib/sources'
+import type {
+  ArticleLength,
+  SourceRegion,
+  SourceType,
+  Topic
+} from '../types'
 
 export function LibraryPage() {
   const { articles, loading } = useApp()
@@ -16,21 +27,47 @@ export function LibraryPage() {
     (searchParams.get('topic') as Topic | null) ?? 'all'
   )
   const [source, setSource] = useState('all')
+  const [sourceType, setSourceType] = useState<SourceType | 'all'>('all')
+  const [region, setRegion] = useState<SourceRegion | 'all'>('all')
   const [length, setLength] = useState<ArticleLength | 'all'>('all')
 
   const sources = useMemo(
     () => Array.from(new Map(articles.map((article) => [article.source.id, article.source])).values()),
     [articles]
   )
+  const availableSourceTypes = useMemo(
+    () =>
+      (Object.keys(SOURCE_TYPE_META) as SourceType[]).filter((value) =>
+        articles.some((article) => getSourceType(article.source) === value)
+      ),
+    [articles]
+  )
+  const availableRegions = useMemo(
+    () =>
+      (Object.keys(SOURCE_REGION_META) as SourceRegion[]).filter((value) =>
+        articles.some((article) => getSourceRegion(article.source) === value)
+      ),
+    [articles]
+  )
   const filtered = useMemo(
-    () => filterArticles(articles, { query, topic, source, length }),
-    [articles, length, query, source, topic]
+    () =>
+      filterArticles(articles, {
+        query,
+        topic,
+        source,
+        sourceType,
+        region,
+        length
+      }),
+    [articles, length, query, region, source, sourceType, topic]
   )
 
   function resetFilters() {
     setQuery('')
     setTopic('all')
     setSource('all')
+    setSourceType('all')
+    setRegion('all')
     setLength('all')
     setSearchParams({})
   }
@@ -43,7 +80,7 @@ export function LibraryPage() {
         <div>
           <p className="eyebrow">THE LIBRARY</p>
           <h1>文章库</h1>
-          <p>从短篇摘要到完整长文，按主题、来源与篇幅找到适合此刻的一篇。</p>
+          <p>从短篇摘要到完整长文，按主题、来源属性、发布地区与篇幅找到适合此刻的一篇。</p>
         </div>
         <div className="library-count">
           <strong>{filtered.length}</strong>
@@ -94,6 +131,38 @@ export function LibraryPage() {
             </select>
           </label>
           <label>
+            <span>来源类型</span>
+            <select
+              value={sourceType}
+              onChange={(event) =>
+                setSourceType(event.target.value as SourceType | 'all')
+              }
+            >
+              <option value="all">全部来源类型</option>
+              {availableSourceTypes.map((value) => (
+                <option key={value} value={value}>
+                  {SOURCE_TYPE_META[value].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>来源地区</span>
+            <select
+              value={region}
+              onChange={(event) =>
+                setRegion(event.target.value as SourceRegion | 'all')
+              }
+            >
+              <option value="all">全部来源地区</option>
+              {availableRegions.map((value) => (
+                <option key={value} value={value}>
+                  {SOURCE_REGION_META[value].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             <span>篇幅</span>
             <select
               value={length}
@@ -124,7 +193,7 @@ export function LibraryPage() {
             </button>
           }
         >
-          试试更短的关键词，或放宽主题、来源和篇幅条件。
+          试试更短的关键词，或放宽主题、来源类型、地区、来源和篇幅条件。
         </EmptyState>
       )}
 

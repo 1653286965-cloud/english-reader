@@ -7,6 +7,12 @@ import {
   formatShortDate,
   TOPIC_META
 } from '../lib/presentation'
+import {
+  getSourceRegion,
+  getSourceType,
+  SOURCE_REGION_META,
+  SOURCE_TYPE_META
+} from '../lib/sources'
 
 interface ArticleCardProps {
   article: Article
@@ -18,6 +24,9 @@ export function ArticleCard({ article, variant = 'standard' }: ArticleCardProps)
   const favorite = favoriteIds.has(article.id)
   const length = getArticleLength(article.wordCount)
   const progress = progressById[article.id]
+  const sourceType = getSourceType(article.source)
+  const sourceRegion = getSourceRegion(article.source)
+  const sourceTypeMeta = SOURCE_TYPE_META[sourceType]
   const preview =
     article.kind === 'brief'
       ? article.summary || article.paragraphs[0]
@@ -43,6 +52,12 @@ export function ArticleCard({ article, variant = 'standard' }: ArticleCardProps)
       <div className="article-card__body">
         <div className="article-card__meta">
           <span className="topic-pill">{TOPIC_META[article.topic].short}</span>
+          <span
+            className={`source-type-badge source-type-badge--${sourceType}`}
+            title={`${sourceTypeMeta.description}${sourceRegion ? ` 来源地区：${SOURCE_REGION_META[sourceRegion].label}。` : ''}`}
+          >
+            {sourceTypeMeta.short}
+          </span>
           <span>{formatShortDate(article.publishedAt)}</span>
           <span className="dot-separator" />
           <span>{getLengthLabel(length)}</span>

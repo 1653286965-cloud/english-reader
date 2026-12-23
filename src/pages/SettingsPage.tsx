@@ -32,6 +32,12 @@ import {
   importLocalBackup,
   listAnnotations
 } from '../lib/db'
+import {
+  getSourceRegion,
+  getSourceType,
+  SOURCE_REGION_META,
+  SOURCE_TYPE_META
+} from '../lib/sources'
 import type { DisplayMode } from '../types'
 
 interface BeforeInstallPromptEvent extends Event {
@@ -524,6 +530,12 @@ export function SettingsPage() {
                     <h3>
                       {source.name} <small>{source.count} 篇</small>
                     </h3>
+                    <p className="source-table__classification">
+                      {SOURCE_TYPE_META[getSourceType(source)].label}
+                      {getSourceRegion(source)
+                        ? ` · ${SOURCE_REGION_META[getSourceRegion(source)!].label}`
+                        : ''}
+                    </p>
                     <p>{source.rights}</p>
                   </div>
                 </article>

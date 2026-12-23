@@ -83,6 +83,55 @@ describe('article library helpers', () => {
         (item) => item.id
       )
     ).toEqual([])
+    expect(
+      filterArticles(articles, {
+        query: '',
+        sourceType: 'news',
+        region: 'europe'
+      }).map((item) => item.id)
+    ).toEqual(['cities', 'short'])
+  })
+
+  it('filters legacy and explicitly classified sources by authority type and region', () => {
+    const official = article('nasa-brief', {
+      source: {
+        ...article('x').source,
+        id: 'nasa',
+        name: 'NASA',
+        sourceType: 'official',
+        region: 'north-america'
+      }
+    })
+    const analysis = article('analysis', {
+      source: {
+        ...article('x').source,
+        id: 'the-conversation',
+        name: 'The Conversation'
+      }
+    })
+    const personal = article('mine', {
+      source: {
+        ...article('x').source,
+        id: 'personal-import',
+        name: '个人导入'
+      }
+    })
+
+    expect(
+      filterArticles([official, analysis, personal], {
+        sourceType: 'official',
+        region: 'north-america'
+      }).map((item) => item.id)
+    ).toEqual(['nasa-brief'])
+    expect(
+      filterArticles([official, analysis, personal], {
+        sourceType: 'analysis',
+        region: 'global'
+      }).map((item) => item.id)
+    ).toEqual(['analysis'])
+    expect(
+      filterArticles([official, analysis, personal], { sourceType: 'personal' })
+    ).toEqual([personal])
   })
 
   it('combines imported and curated articles with imported copies taking precedence', () => {

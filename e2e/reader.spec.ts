@@ -91,6 +91,26 @@ test('home shows short and long reading filters without horizontal overflow', as
   expect(overflow).toBeLessThanOrEqual(1)
 })
 
+test('library explains source authority and filters by source type and region', async ({
+  page
+}) => {
+  await page.goto('/#/library')
+  await expect(page.getByRole('heading', { name: '文章库' })).toBeVisible()
+  await page.getByLabel('来源类型').selectOption('official')
+  await page.getByLabel('来源地区').selectOption('north-america')
+  const cards = page.locator('.article-card')
+  await expect(cards.first()).toBeVisible()
+  expect(await cards.count()).toBeGreaterThan(0)
+  for (let index = 0; index < (await cards.count()); index += 1) {
+    await expect(cards.nth(index).locator('.source-type-badge')).toContainText('官方')
+  }
+
+  await cards.first().locator('.article-card__title-link').click()
+  const sourceCard = page.locator('.reader-source-card')
+  await expect(sourceCard).toContainText('来源属性：官方机构')
+  await expect(sourceCard).toContainText('机构所在地区：北美')
+})
+
 test('reader supports dictionary lookup, notes, bilingual translation, speech and reload persistence', async ({
   page
 }) => {
