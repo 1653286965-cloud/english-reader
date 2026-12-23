@@ -223,8 +223,16 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   const surface = page.locator('.article-annotation-surface')
   await expect(surface).toBeVisible()
   await expect(surface).toHaveCSS('touch-action', 'none')
-  await expect(surface).toHaveAttribute('data-input-revision', 'v3')
-  await expect(toolbar).toContainText('手写 v3')
+  await expect(surface).toHaveAttribute('data-input-revision', 'v4')
+  await expect(toolbar).toContainText('手写 v4')
+  await expect(page.locator('.annotation-input-status')).toContainText('等待落笔')
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        document.documentElement.classList.contains('is-annotation-drawing')
+      )
+    )
+    .toBe(true)
   const firstText = page.locator('.reader-paragraph__text').first()
   await firstText.scrollIntoViewIfNeeded()
 
@@ -314,6 +322,7 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
     fire('pointerup', points.at(-1)!, 0)
   })
   await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.locator('.annotation-input-status')).toContainText('笔迹完成')
   await expect(page.locator('.annotation-stroke')).toHaveAttribute(
     'data-coordinate-space',
     'article'

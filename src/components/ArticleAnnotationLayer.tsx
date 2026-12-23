@@ -163,6 +163,7 @@ export function ArticleAnnotationLayer({
   const momentumFrameRef = useRef<number | null>(null)
   const [layout, setLayout] = useState<CanvasLayout>(EMPTY_LAYOUT)
   const [draft, setDraft] = useState<AnnotationPoint[]>([])
+  const [inputStatus, setInputStatus] = useState('')
 
   useEffect(() => {
     if (!enabled) {
@@ -180,6 +181,26 @@ export function ArticleAnnotationLayer({
       }
       activeTouchesRef.current.clear()
       touchPanRef.current = null
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    if (!enabled) {
+      setInputStatus('')
+      return
+    }
+    const surface = surfaceRef.current
+    const blockNativeTouchScroll = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault()
+    }
+    document.documentElement.classList.add('is-annotation-drawing')
+    surface?.addEventListener('touchmove', blockNativeTouchScroll, {
+      passive: false
+    })
+    setInputStatus('手写 v4 · 等待落笔')
+    return () => {
+      document.documentElement.classList.remove('is-annotation-drawing')
+      surface?.removeEventListener('touchmove', blockNativeTouchScroll)
     }
   }, [enabled])
 
@@ -345,6 +366,7 @@ export function ArticleAnnotationLayer({
   function beginTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
     // A resting palm must never move the page while the Pencil is drawing.
     if (drawingRef.current) return
+    setInputStatus(`触摸输入 · ${event.pointerType}`)
     stopMomentum()
     const touches = activeTouchesRef.current
     touches.set(event.pointerId, {
@@ -443,6 +465,7 @@ export function ArticleAnnotationLayer({
 
     if (tool === 'sticky') {
       event.preventDefault()
+      setInputStatus('文字定位')
       const box = nearestParagraph(
         layout.paragraphs,
         sampled.pixel.x,
@@ -459,6 +482,7 @@ export function ArticleAnnotationLayer({
     if (tool === 'eraser' || drawingRef.current) return
 
     event.preventDefault()
+    setInputStatus(`落笔 · ${event.pointerType}`)
     drawingRef.current = true
     pointerIdRef.current = event.pointerId
     draftRef.current = [sampled.point]
@@ -501,6 +525,7 @@ export function ArticleAnnotationLayer({
       if (anchored.length < 2) return
       draftRef.current = anchored
       setDraft(anchored)
+      setInputStatus(`绘制中 · ${anchored.length} 点`)
       return
     }
 
@@ -533,6 +558,7 @@ export function ArticleAnnotationLayer({
     draftRef.current = next
     lastPixelRef.current = previousPixel
     setDraft(next)
+    setInputStatus(`绘制中 · ${event.pointerType} · ${next.length} 点`)
   }
 
   function resetDrawing() {
@@ -557,6 +583,7 @@ export function ArticleAnnotationLayer({
     const validStroke =
       tool === 'circle' ? completed.length >= 16 : completed.length >= 2
     if (validStroke && tool !== 'sticky' && tool !== 'eraser' && completed[0]) {
+      setInputStatus(`笔迹完成 · ${completed.length} 点`)
       onCreateStroke(
         completed[0].anchorIndex ?? 0,
         tool,
@@ -579,7 +606,12 @@ export function ArticleAnnotationLayer({
       endTouchPan(event, false)
       return
     }
-    if (drawingRef.current) resetDrawing()
+    if (drawingRef.current) {
+      setInputStatus(
+        `系统取消 · ${event.pointerType} · ${draftRef.current.length} 点`
+      )
+      resetDrawing()
+    }
   }
 
   const draftPixels = draft
@@ -596,7 +628,7 @@ export function ArticleAnnotationLayer({
         ref={surfaceRef}
         className={`article-annotation-surface ${enabled ? 'is-enabled' : ''}`}
         data-tool={enabled ? tool : 'view'}
-        data-input-revision="v3"
+        data-input-revision="v4"
         viewBox={viewBox}
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"
@@ -605,7 +637,12 @@ export function ArticleAnnotationLayer({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={() => {
-          if (drawingRef.current) resetDrawing()
+          if (drawingRef.current) {
+            setInputStatus(
+              `捕获中断 · ${draftRef.current.length} 点`
+            )
+            resetDrawing()
+          }
         }}
       >
         {strokes.map((stroke) => {
@@ -695,6 +732,11 @@ export function ArticleAnnotationLayer({
           </button>
         )
       })}
+      {enabled && inputStatus && (
+        <div className="annotation-input-status" aria-live="polite">
+          {inputStatus}
+        </div>
+      )}
     </div>
   )
 }
