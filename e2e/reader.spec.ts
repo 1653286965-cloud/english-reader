@@ -249,6 +249,31 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   })
   await expect(page.locator('.annotation-stroke')).toHaveCount(0)
 
+  const scrollBeforeTouchPan = await page.evaluate(() => window.scrollY)
+  await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
+    const options = {
+      bubbles: true,
+      composed: true,
+      pointerId: 82,
+      pointerType: 'touch',
+      clientX: 180,
+      clientY: window.innerHeight - 110
+    }
+    svg.dispatchEvent(new PointerEvent('pointerdown', options))
+    svg.dispatchEvent(
+      new PointerEvent('pointermove', {
+        ...options,
+        clientY: window.innerHeight - 250
+      })
+    )
+    svg.dispatchEvent(new PointerEvent('pointerup', { ...options, clientY: window.innerHeight - 250 }))
+  })
+  await expect
+    .poll(async () => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(scrollBeforeTouchPan + 80)
+  await expect(page.locator('.annotation-stroke')).toHaveCount(0)
+
   await page.evaluate(() => {
     const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
     const start = document
@@ -416,12 +441,21 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
 
   await toolbar.getByRole('button', { name: '文字标注' }).click()
-  const stickyBox = await firstText.boundingBox()
-  expect(stickyBox).not.toBeNull()
-  await page.mouse.click(
-    stickyBox!.x + stickyBox!.width * 0.68,
-    stickyBox!.y + Math.min(stickyBox!.height * 0.5, 28)
+  await firstText.evaluate((element) =>
+    element.scrollIntoView({ block: 'center', behavior: 'instant' })
   )
+  const stickyPoint = await firstText.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    const visibleTop = Math.max(rect.top, 150)
+    const visibleBottom = Math.min(rect.bottom, window.innerHeight - 110)
+    return {
+      x: rect.left + rect.width * 0.68,
+      y: (visibleTop + visibleBottom) / 2,
+      visible: visibleBottom - visibleTop > 20
+    }
+  })
+  expect(stickyPoint.visible).toBe(true)
+  await page.mouse.click(stickyPoint.x, stickyPoint.y)
   const composer = page.getByRole('dialog', { name: '添加阅读标注' })
   await expect(composer).toBeVisible()
   await composer.getByRole('textbox', { name: '标注内容' }).fill('这里的转折是全文关键，注意作者态度。')

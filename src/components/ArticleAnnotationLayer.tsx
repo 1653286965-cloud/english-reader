@@ -1,5 +1,6 @@
 import { StickyNote } from 'lucide-react'
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -55,6 +56,13 @@ interface CanvasLayout {
 interface PixelPoint {
   x: number
   y: number
+}
+
+interface TouchPanState {
+  lastTime: number
+  velocity: number
+  moved: boolean
+  blocked: boolean
 }
 
 const EMPTY_LAYOUT: CanvasLayout = {
@@ -150,8 +158,30 @@ export function ArticleAnnotationLayer({
   const draftRef = useRef<AnnotationPoint[]>([])
   const lastPixelRef = useRef<PixelPoint | null>(null)
   const circleStartRef = useRef<PixelPoint | null>(null)
+  const activeTouchesRef = useRef(new Map<number, PixelPoint>())
+  const touchPanRef = useRef<TouchPanState | null>(null)
+  const momentumFrameRef = useRef<number | null>(null)
   const [layout, setLayout] = useState<CanvasLayout>(EMPTY_LAYOUT)
   const [draft, setDraft] = useState<AnnotationPoint[]>([])
+
+  useEffect(() => {
+    if (!enabled) {
+      if (momentumFrameRef.current !== null) {
+        window.cancelAnimationFrame(momentumFrameRef.current)
+        momentumFrameRef.current = null
+      }
+      activeTouchesRef.current.clear()
+      touchPanRef.current = null
+    }
+    return () => {
+      if (momentumFrameRef.current !== null) {
+        window.cancelAnimationFrame(momentumFrameRef.current)
+        momentumFrameRef.current = null
+      }
+      activeTouchesRef.current.clear()
+      touchPanRef.current = null
+    }
+  }, [enabled])
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current
@@ -274,9 +304,136 @@ export function ArticleAnnotationLayer({
     return point ? { point, pixel } : null
   }
 
+  function stopMomentum() {
+    if (momentumFrameRef.current === null) return
+    window.cancelAnimationFrame(momentumFrameRef.current)
+    momentumFrameRef.current = null
+  }
+
+  function startMomentum(velocity: number) {
+    stopMomentum()
+    let nextVelocity = Math.max(-2.2, Math.min(2.2, velocity))
+    if (Math.abs(nextVelocity) < 0.08) return
+    let lastTime = performance.now()
+    const step = (time: number) => {
+      if (!enabled) {
+        momentumFrameRef.current = null
+        return
+      }
+      const elapsed = Math.min(24, Math.max(1, time - lastTime))
+      lastTime = time
+      window.scrollBy({
+        top: nextVelocity * elapsed,
+        left: 0,
+        behavior: 'instant'
+      })
+      nextVelocity *= Math.pow(0.94, elapsed / 16.67)
+      if (Math.abs(nextVelocity) < 0.025) {
+        momentumFrameRef.current = null
+        return
+      }
+      momentumFrameRef.current = window.requestAnimationFrame(step)
+    }
+    momentumFrameRef.current = window.requestAnimationFrame(step)
+  }
+
+  function clearTouchPan() {
+    activeTouchesRef.current.clear()
+    touchPanRef.current = null
+  }
+
+  function beginTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
+    // A resting palm must never move the page while the Pencil is drawing.
+    if (drawingRef.current) return
+    stopMomentum()
+    const touches = activeTouchesRef.current
+    touches.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY
+    })
+    if (touches.size === 1) {
+      touchPanRef.current = {
+        lastTime: event.timeStamp || performance.now(),
+        velocity: 0,
+        moved: false,
+        blocked: false
+      }
+    } else if (touchPanRef.current) {
+      touchPanRef.current.blocked = true
+      touchPanRef.current.velocity = 0
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic pointer events cannot always be captured.
+    }
+  }
+
+  function moveTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
+    const touches = activeTouchesRef.current
+    const previous = touches.get(event.pointerId)
+    if (!previous) return
+    const time = event.timeStamp || performance.now()
+    touches.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY
+    })
+    const pan = touchPanRef.current
+    if (
+      !pan ||
+      pan.blocked ||
+      touches.size !== 1 ||
+      drawingRef.current
+    ) {
+      return
+    }
+    const deltaY = previous.y - event.clientY
+    if (Math.abs(deltaY) < 0.01) return
+    event.preventDefault()
+    window.scrollBy({ top: deltaY, left: 0, behavior: 'instant' })
+    const elapsed = Math.max(1, time - pan.lastTime)
+    const instantVelocity = deltaY / elapsed
+    pan.velocity = pan.velocity * 0.62 + instantVelocity * 0.38
+    pan.lastTime = time
+    if (Math.abs(deltaY) > 0.25) pan.moved = true
+  }
+
+  function endTouchPan(
+    event: ReactPointerEvent<SVGSVGElement>,
+    allowMomentum: boolean
+  ) {
+    const touches = activeTouchesRef.current
+    if (!touches.has(event.pointerId)) return
+    const pan = touchPanRef.current
+    const wasSinglePan =
+      touches.size === 1 && Boolean(pan) && !pan?.blocked
+    const momentum = pan?.velocity ?? 0
+    const moved = pan?.moved ?? false
+    touches.delete(event.pointerId)
+    if (touches.size === 0) {
+      touchPanRef.current = null
+      if (wasSinglePan && allowMomentum && moved) {
+        startMomentum(momentum)
+      }
+      return
+    }
+    if (pan) {
+      pan.blocked = true
+      pan.velocity = 0
+      pan.moved = false
+    }
+  }
+
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
-    if (!enabled || !isPencilDrawingPointer(event.pointerType)) return
+    if (!enabled) return
+    if (event.pointerType === 'touch') {
+      beginTouchPan(event)
+      return
+    }
+    if (!isPencilDrawingPointer(event.pointerType)) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    stopMomentum()
+    if (activeTouchesRef.current.size > 0) clearTouchPan()
     if (layout.paragraphs.length === 0 || layout.width <= 0 || layout.height <= 0) {
       return
     }
@@ -302,7 +459,6 @@ export function ArticleAnnotationLayer({
     if (tool === 'eraser' || drawingRef.current) return
 
     event.preventDefault()
-    event.currentTarget.style.touchAction = 'none'
     drawingRef.current = true
     pointerIdRef.current = event.pointerId
     draftRef.current = [sampled.point]
@@ -317,6 +473,10 @@ export function ArticleAnnotationLayer({
   }
 
   function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.pointerType === 'touch') {
+      moveTouchPan(event)
+      return
+    }
     if (!drawingRef.current || pointerIdRef.current !== event.pointerId) return
     event.preventDefault()
     const surfaceRect = event.currentTarget.getBoundingClientRect()
@@ -345,10 +505,14 @@ export function ArticleAnnotationLayer({
     }
 
     const native = event.nativeEvent
-    const coalesced =
-      typeof native.getCoalescedEvents === 'function'
-        ? native.getCoalescedEvents()
-        : []
+    let coalesced: PointerEvent[] = []
+    try {
+      if (typeof native.getCoalescedEvents === 'function') {
+        coalesced = native.getCoalescedEvents()
+      }
+    } catch {
+      // Some embedded Safari builds expose this method but reject the call.
+    }
     const samples = coalesced.length > 0 ? coalesced : [native]
     const next = [...draftRef.current]
     const lastPixel = lastPixelRef.current
@@ -371,21 +535,20 @@ export function ArticleAnnotationLayer({
     setDraft(next)
   }
 
-  function resetDrawing(surface?: SVGSVGElement | null) {
+  function resetDrawing() {
     drawingRef.current = false
     pointerIdRef.current = null
     draftRef.current = []
     lastPixelRef.current = null
     circleStartRef.current = null
     setDraft([])
-    surface?.style.removeProperty('touch-action')
   }
 
   function finishStroke(event: ReactPointerEvent<SVGSVGElement>) {
     if (!drawingRef.current || pointerIdRef.current !== event.pointerId) return
     const surface = event.currentTarget
     const completed = draftRef.current
-    resetDrawing(surface)
+    resetDrawing()
     try {
       surface.releasePointerCapture(event.pointerId)
     } catch {
@@ -401,6 +564,22 @@ export function ArticleAnnotationLayer({
         completed
       )
     }
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.pointerType === 'touch') {
+      endTouchPan(event, true)
+      return
+    }
+    finishStroke(event)
+  }
+
+  function handlePointerCancel(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.pointerType === 'touch') {
+      endTouchPan(event, false)
+      return
+    }
+    if (drawingRef.current) resetDrawing()
   }
 
   const draftPixels = draft
@@ -421,21 +600,11 @@ export function ArticleAnnotationLayer({
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"
         onPointerDown={handlePointerDown}
-        onPointerEnter={(event) => {
-          if (enabled && event.pointerType === 'pen') {
-            event.currentTarget.style.touchAction = 'none'
-          }
-        }}
         onPointerMove={handlePointerMove}
-        onPointerUp={finishStroke}
-        onPointerCancel={() => resetDrawing(surfaceRef.current)}
-        onPointerLeave={() => {
-          if (!drawingRef.current) {
-            surfaceRef.current?.style.removeProperty('touch-action')
-          }
-        }}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onLostPointerCapture={() => {
-          if (drawingRef.current) resetDrawing(surfaceRef.current)
+          if (drawingRef.current) resetDrawing()
         }}
       >
         {strokes.map((stroke) => {
