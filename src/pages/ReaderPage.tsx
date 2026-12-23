@@ -58,7 +58,12 @@ import {
   saveProgress
 } from '../lib/db'
 import {
+  ANNOTATION_WIDTH_STEP,
   ANNOTATION_COLORS,
+  getToolStrokeWidth,
+  MAX_ANNOTATION_WIDTH,
+  MIN_ANNOTATION_WIDTH,
+  normalizeAnnotationWidth,
   type AnnotationDrawingTool
 } from '../lib/annotations'
 import {
@@ -107,6 +112,18 @@ interface ReaderParagraphProps {
 type AnnotationHistoryEntry =
   | { action: 'create'; record: AnnotationRecord }
   | { action: 'delete'; record: AnnotationRecord }
+
+const ANNOTATION_WIDTH_STORAGE_KEY = 'english-reader:annotation-brush-width'
+
+function loadAnnotationBrushWidth(): number {
+  try {
+    return normalizeAnnotationWidth(
+      window.localStorage.getItem(ANNOTATION_WIDTH_STORAGE_KEY)
+    )
+  } catch {
+    return normalizeAnnotationWidth(null)
+  }
+}
 
 function ReaderParagraph({
   paragraph,
@@ -254,6 +271,8 @@ export function ReaderPage() {
     useState<AnnotationDrawingTool>('pen')
   const [annotationColor, setAnnotationColor] =
     useState<AnnotationColor>('coral')
+  const [annotationBrushWidth, setAnnotationBrushWidth] =
+    useState(loadAnnotationBrushWidth)
   const [annotationComposer, setAnnotationComposer] =
     useState<AnnotationComposerTarget | null>(null)
   const [annotationHistoryCount, setAnnotationHistoryCount] = useState(0)
@@ -269,6 +288,17 @@ export function ReaderPage() {
     queue: [] as ReturnType<typeof buildSpeechQueue>,
     activeIndex: -1
   })
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        ANNOTATION_WIDTH_STORAGE_KEY,
+        String(annotationBrushWidth)
+      )
+    } catch {
+      // Private browsing or storage policies may disable localStorage.
+    }
+  }, [annotationBrushWidth])
 
   const queue = useMemo(
     () => (article ? buildSpeechQueue(article.paragraphs) : []),
@@ -511,6 +541,7 @@ export function ReaderPage() {
     paragraphIndex: number,
     tool: AnnotationTool,
     color: AnnotationColor,
+    width: number,
     points: AnnotationPoint[]
   ) {
     if (!article) return
@@ -522,6 +553,7 @@ export function ReaderPage() {
       type: 'stroke',
       tool,
       color,
+      width,
       coordinateSpace: 'article',
       points,
       createdAt: now,
@@ -697,6 +729,19 @@ export function ReaderPage() {
     Boolean(settings.workerUrl.trim()) && Boolean(settings.accessPasscode.trim())
   const mode = settings.displayMode
   const length = getArticleLength(article.wordCount)
+  const activeBrushTool: AnnotationTool =
+    annotationTool === 'marker'
+      ? 'marker'
+      : annotationTool === 'circle'
+        ? 'circle'
+        : 'pen'
+  const activeStrokeWidth = getToolStrokeWidth(
+    activeBrushTool,
+    annotationBrushWidth
+  )
+  const brushControlDisabled =
+    annotationTool === 'sticky' || annotationTool === 'eraser'
+  const previewDiameter = Math.max(2, Math.min(24, activeStrokeWidth))
 
   return (
     <div className="reader-page" data-topic={article.topic}>
@@ -834,10 +879,42 @@ export function ReaderPage() {
               )}
             </div>
 
-            <span className="annotation-pencil-hint">
-              <PenLine size={15} />
-              手写 v6 · 全文连续涂画 · 双指撤销 · 三指重做 · 仅 Apple Pencil 落笔
-            </span>
+            <div
+              className={`annotation-width-group ${brushControlDisabled ? 'is-disabled' : ''}`}
+              role="group"
+              aria-label="画笔粗细"
+            >
+              <span className="annotation-width-preview" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${previewDiameter}px`,
+                    height: `${previewDiameter}px`,
+                    backgroundColor: ANNOTATION_COLORS[annotationColor].value,
+                    opacity: annotationTool === 'marker' ? 0.4 : 1
+                  }}
+                />
+              </span>
+              <label htmlFor="annotation-brush-width">粗细</label>
+              <input
+                id="annotation-brush-width"
+                type="range"
+                min={MIN_ANNOTATION_WIDTH}
+                max={MAX_ANNOTATION_WIDTH}
+                step={ANNOTATION_WIDTH_STEP}
+                value={annotationBrushWidth}
+                disabled={brushControlDisabled}
+                aria-label="画笔粗细"
+                aria-valuetext={`${activeStrokeWidth} 像素`}
+                onChange={(event) =>
+                  setAnnotationBrushWidth(
+                    normalizeAnnotationWidth(event.target.value)
+                  )
+                }
+              />
+              <span className="annotation-width-value">
+                {activeStrokeWidth.toFixed(1).replace(/\.0$/, '')}px
+              </span>
+            </div>
 
             <div className="annotation-toolbar__actions">
               <button
@@ -1015,9 +1092,10 @@ export function ReaderPage() {
             enabled={annotationMode}
             tool={annotationTool}
             color={annotationColor}
+            strokeWidth={activeStrokeWidth}
             annotations={annotations}
-            onCreateStroke={(index, tool, color, points) =>
-              void createStroke(index, tool, color, points)
+            onCreateStroke={(index, tool, color, width, points) =>
+              void createStroke(index, tool, color, width, points)
             }
             onDeleteAnnotation={(annotation) =>
               void removeAnnotation(annotation)

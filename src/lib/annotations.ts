@@ -1,7 +1,8 @@
 import type {
   AnnotationColor,
   AnnotationPoint,
-  AnnotationTool
+  AnnotationTool,
+  StrokeAnnotation
 } from '../types'
 
 export const ANNOTATION_COLORS: Record<
@@ -15,6 +16,51 @@ export const ANNOTATION_COLORS: Record<
 }
 
 export type AnnotationDrawingTool = AnnotationTool | 'sticky' | 'eraser'
+
+export const DEFAULT_ANNOTATION_WIDTH = 3.5
+export const MIN_ANNOTATION_WIDTH = 1
+export const MAX_ANNOTATION_WIDTH = 10
+export const ANNOTATION_WIDTH_STEP = 0.5
+
+export function normalizeAnnotationWidth(value: unknown): number {
+  const numberValue =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim()
+        ? Number(value)
+        : Number.NaN
+  if (!Number.isFinite(numberValue)) return DEFAULT_ANNOTATION_WIDTH
+  const clamped = Math.min(
+    MAX_ANNOTATION_WIDTH,
+    Math.max(MIN_ANNOTATION_WIDTH, numberValue)
+  )
+  return (
+    Math.round(clamped / ANNOTATION_WIDTH_STEP) * ANNOTATION_WIDTH_STEP
+  )
+}
+
+export function getToolStrokeWidth(
+  tool: AnnotationTool,
+  brushWidth: number
+): number {
+  const width = normalizeAnnotationWidth(brushWidth)
+  if (tool === 'marker') return Math.round((width * 4 + 3) * 10) / 10
+  return width
+}
+
+export function getStoredStrokeWidth(
+  stroke: Pick<StrokeAnnotation, 'tool' | 'width'>
+): number {
+  if (
+    typeof stroke.width === 'number' &&
+    Number.isFinite(stroke.width) &&
+    stroke.width >= 0.5 &&
+    stroke.width <= 64
+  ) {
+    return Math.round(stroke.width * 10) / 10
+  }
+  return stroke.tool === 'marker' ? 17 : 3.5
+}
 
 export function isPencilDrawingPointer(pointerType: string): boolean {
   return pointerType === 'pen' || pointerType === 'mouse'

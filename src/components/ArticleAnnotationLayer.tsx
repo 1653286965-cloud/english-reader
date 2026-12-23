@@ -9,6 +9,7 @@ import {
 import { ellipsePointsFromDrag } from '../lib/annotationGestures'
 import {
   clampAnnotationPoint,
+  getStoredStrokeWidth,
   isPencilDrawingPointer,
   shouldAppendPixelStrokePoint,
   type AnnotationDrawingTool
@@ -27,11 +28,13 @@ interface ArticleAnnotationLayerProps {
   enabled: boolean
   tool: AnnotationDrawingTool
   color: AnnotationColor
+  strokeWidth: number
   annotations: AnnotationRecord[]
   onCreateStroke: (
     paragraphIndex: number,
     tool: AnnotationTool,
     color: AnnotationColor,
+    width: number,
     points: AnnotationPoint[]
   ) => void
   onDeleteAnnotation: (annotation: AnnotationRecord) => void
@@ -139,6 +142,7 @@ export function ArticleAnnotationLayer({
   enabled,
   tool,
   color,
+  strokeWidth,
   annotations,
   onCreateStroke,
   onDeleteAnnotation,
@@ -175,7 +179,7 @@ export function ArticleAnnotationLayer({
       passive: false,
       capture: true
     })
-    setInputStatus('手写 v6 · 等待落笔')
+    setInputStatus('手写 v7 · 等待落笔')
     return () => {
       document.documentElement.classList.remove('is-annotation-drawing')
       document.removeEventListener('touchmove', blockScrollingWhileDrawing, {
@@ -444,6 +448,7 @@ export function ArticleAnnotationLayer({
         completed[0].anchorIndex ?? 0,
         tool,
         color,
+        strokeWidth,
         completed
       )
     }
@@ -478,7 +483,7 @@ export function ArticleAnnotationLayer({
         ref={surfaceRef}
         className={`article-annotation-surface ${enabled ? 'is-enabled' : ''}`}
         data-tool={enabled ? tool : 'view'}
-        data-input-revision="v6"
+        data-input-revision="v7"
         viewBox={viewBox}
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"
@@ -501,6 +506,7 @@ export function ArticleAnnotationLayer({
             .filter((point): point is PixelPoint => point !== null)
           if (pixels.length < 2) return null
           const path = smoothPath(pixels)
+          const visibleWidth = getStoredStrokeWidth(stroke)
           return (
             <g
               key={stroke.id}
@@ -514,7 +520,7 @@ export function ArticleAnnotationLayer({
                 d={path}
                 fill="none"
                 stroke="transparent"
-                strokeWidth="28"
+                strokeWidth={Math.max(28, visibleWidth + 14)}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -532,7 +538,7 @@ export function ArticleAnnotationLayer({
                 className="annotation-stroke__visible"
                 d={path}
                 fill="none"
-                strokeWidth={stroke.tool === 'marker' ? 17 : 3.5}
+                strokeWidth={visibleWidth}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -548,7 +554,7 @@ export function ArticleAnnotationLayer({
             data-tool={tool}
             d={smoothPath(draftPixels)}
             fill="none"
-            strokeWidth={tool === 'marker' ? 17 : 3.5}
+            strokeWidth={strokeWidth}
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"

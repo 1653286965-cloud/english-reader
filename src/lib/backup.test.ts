@@ -102,6 +102,7 @@ describe('versioned backups', () => {
       tool: 'pen',
       color: 'blue',
       coordinateSpace: 'article',
+      width: 6.5,
       points: [
         { x: 0.82, y: 0.76, anchorIndex: 0 },
         { x: -0.08, y: 1.24, anchorIndex: 0 },

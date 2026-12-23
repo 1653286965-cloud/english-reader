@@ -121,6 +121,12 @@ export function validateBackup(raw: unknown): ValidationResult {
       const coordinateSpaceValid =
         annotation.coordinateSpace === undefined ||
         annotation.coordinateSpace === 'article'
+      const widthValid =
+        annotation.width === undefined ||
+        (typeof annotation.width === 'number' &&
+          Number.isFinite(annotation.width) &&
+          annotation.width >= 0.5 &&
+          annotation.width <= 64)
       const articleStroke = annotation.coordinateSpace === 'article'
       const pointsValid =
         Array.isArray(annotation.points) &&
@@ -151,6 +157,7 @@ export function validateBackup(raw: unknown): ValidationResult {
         )
       if (
         !coordinateSpaceValid ||
+        !widthValid ||
         !pointsValid ||
         !['pen', 'marker', 'circle'].includes(String(annotation.tool))
       ) {

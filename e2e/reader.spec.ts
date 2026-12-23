@@ -223,8 +223,13 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   const surface = page.locator('.article-annotation-surface')
   await expect(surface).toBeVisible()
   await expect(surface).toHaveCSS('touch-action', 'pan-y')
-  await expect(surface).toHaveAttribute('data-input-revision', 'v6')
-  await expect(toolbar).toContainText('手写 v6')
+  await expect(surface).toHaveAttribute('data-input-revision', 'v7')
+  const widthSlider = toolbar.getByRole('slider', { name: '画笔粗细' })
+  await expect(widthSlider).toHaveValue('3.5')
+  await expect(toolbar.locator('.annotation-width-value')).toHaveText(
+    '3.5px'
+  )
+  await expect(page.locator('.annotation-input-status')).toContainText('手写 v7')
   await expect(page.locator('.annotation-input-status')).toContainText('等待落笔')
   expect(
     await page.evaluate(() =>
@@ -304,6 +309,11 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   })
   await expect(page.locator('.annotation-stroke')).toHaveCount(1)
   await expect(page.locator('.annotation-input-status')).toContainText('笔迹完成')
+  await expect(
+    page.locator(
+      '.annotation-stroke[data-tool="pen"] .annotation-stroke__visible'
+    )
+  ).toHaveAttribute('stroke-width', '3.5')
   await expect(page.locator('.annotation-stroke')).toHaveAttribute(
     'data-coordinate-space',
     'article'
@@ -389,6 +399,16 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   await expect(page.locator('.annotation-stroke')).toHaveCount(1)
   await expect(page.getByRole('status')).toContainText('已重做一步')
 
+  await widthSlider.fill('7')
+  await expect(widthSlider).toHaveValue('7')
+  await expect(toolbar.locator('.annotation-width-value')).toHaveText(
+    '7px'
+  )
+  expect(
+    await page.evaluate(() =>
+      window.localStorage.getItem('english-reader:annotation-brush-width')
+    )
+  ).toBe('7')
   await toolbar.getByRole('button', { name: '自动画圈' }).click()
   await page.evaluate(() => {
     const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
@@ -432,6 +452,13 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   })
   await expect(page.locator('.annotation-stroke')).toHaveCount(2)
   await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
+  await expect(
+    page
+      .locator(
+        '.annotation-stroke[data-tool="circle"] .annotation-stroke__visible'
+      )
+      .first()
+  ).toHaveAttribute('stroke-width', '7')
 
   await toolbar.getByRole('button', { name: '文字标注' }).click()
   await firstText.evaluate((element) =>
@@ -465,6 +492,13 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
   await page.reload()
   await expect(page.locator('.annotation-stroke')).toHaveCount(2)
   await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
+  await expect(
+    page
+      .locator(
+        '.annotation-stroke[data-tool="circle"] .annotation-stroke__visible'
+      )
+      .first()
+  ).toHaveAttribute('stroke-width', '7')
   await expect(page.locator('.annotation-pin')).toHaveCount(1)
 
   await page.getByRole('button', { name: '原文', exact: true }).click()

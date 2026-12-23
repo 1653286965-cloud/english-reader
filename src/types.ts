@@ -152,6 +152,8 @@ export interface StrokeAnnotation {
    * article coordinate space and may cross paragraph and margin boundaries.
    */
   coordinateSpace?: 'article'
+  /** Rendered stroke width in CSS pixels; omitted on strokes saved before sizing. */
+  width?: number
   points: AnnotationPoint[]
   createdAt: string
   updatedAt: string
