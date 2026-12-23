@@ -91,4 +91,50 @@ describe('versioned backups', () => {
       error: expect.stringContaining('圈画标注')
     })
   })
+
+  it('accepts article-wide pencil points anchored to different paragraphs', () => {
+    const backup = createEmptyBackup()
+    backup.data.annotations.push({
+      id: 'article-stroke',
+      articleId: 'a1',
+      paragraphIndex: 0,
+      type: 'stroke',
+      tool: 'pen',
+      color: 'blue',
+      coordinateSpace: 'article',
+      points: [
+        { x: 0.82, y: 0.76, anchorIndex: 0 },
+        { x: -0.08, y: 1.24, anchorIndex: 0 },
+        { x: 0.18, y: 0.78, anchorIndex: 1 }
+      ],
+      createdAt: '2026-12-23T08:00:00.000Z',
+      updatedAt: '2026-12-23T08:00:00.000Z'
+    })
+
+    expect(validateBackup(backup)).toEqual({ ok: true, backup })
+  })
+
+  it('rejects an unknown stroke coordinate space', () => {
+    const backup = createEmptyBackup()
+    backup.data.annotations.push({
+      id: 'bad-space',
+      articleId: 'a1',
+      paragraphIndex: 0,
+      type: 'stroke',
+      tool: 'pen',
+      color: 'blue',
+      coordinateSpace: 'page' as 'article',
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.2, y: 0.2 }
+      ],
+      createdAt: '2026-12-23T08:00:00.000Z',
+      updatedAt: '2026-12-23T08:00:00.000Z'
+    })
+
+    expect(validateBackup(backup)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('圈画笔迹')
+    })
+  })
 })

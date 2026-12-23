@@ -118,22 +118,39 @@ export function validateBackup(raw: unknown): ValidationResult {
       return { ok: false, error: '备份中的圈画标注格式不正确，已停止恢复。' }
     }
     if (annotation.type === 'stroke') {
+      const coordinateSpaceValid =
+        annotation.coordinateSpace === undefined ||
+        annotation.coordinateSpace === 'article'
+      const articleStroke = annotation.coordinateSpace === 'article'
       const pointsValid =
         Array.isArray(annotation.points) &&
         annotation.points.length >= 2 &&
         annotation.points.every(
-          (point) =>
-            isRecord(point) &&
-            typeof point.x === 'number' &&
-            Number.isFinite(point.x) &&
-            point.x >= 0 &&
-            point.x <= 1 &&
-            typeof point.y === 'number' &&
-            Number.isFinite(point.y) &&
-            point.y >= 0 &&
-            point.y <= 1
+          (point) => {
+            if (
+              !isRecord(point) ||
+              typeof point.x !== 'number' ||
+              !Number.isFinite(point.x) ||
+              typeof point.y !== 'number' ||
+              !Number.isFinite(point.y)
+            ) {
+              return false
+            }
+            if (articleStroke) {
+              return (
+                point.x >= -8 &&
+                point.x <= 9 &&
+                point.y >= -8 &&
+                point.y <= 9 &&
+                Number.isInteger(point.anchorIndex) &&
+                Number(point.anchorIndex) >= 0
+              )
+            }
+            return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1
+          }
         )
       if (
+        !coordinateSpaceValid ||
         !pointsValid ||
         !['pen', 'marker', 'circle'].includes(String(annotation.tool))
       ) {

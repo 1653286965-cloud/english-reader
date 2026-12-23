@@ -5,10 +5,12 @@ import {
   FilePlus2,
   House,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Sparkles
 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 
@@ -22,6 +24,16 @@ const navigation = [
   { to: '/import', label: '导入', icon: FilePlus2 },
   { to: '/settings', label: '设置', icon: Settings }
 ]
+
+const SIDEBAR_STORAGE_KEY = 'english-reader:sidebar-collapsed'
+
+function loadSidebarState(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function Brand() {
   return (
@@ -41,15 +53,47 @@ export function AppLayout() {
   const { toastMessage } = useApp()
   const location = useLocation()
   const reading = location.pathname.startsWith('/read/')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarState)
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
   }, [location.pathname])
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SIDEBAR_STORAGE_KEY,
+        String(sidebarCollapsed)
+      )
+    } catch {
+      // Private browsing or storage policies may disable localStorage.
+    }
+  }, [sidebarCollapsed])
+
   return (
-    <div className={`app-frame ${reading ? 'app-frame--reading' : ''}`}>
-      <aside className="sidebar">
-        <Brand />
+    <div
+      className={`app-frame ${reading ? 'app-frame--reading' : ''} ${sidebarCollapsed ? 'app-frame--sidebar-collapsed' : ''}`}
+    >
+      <aside
+        id="primary-sidebar"
+        className="sidebar"
+        aria-hidden={sidebarCollapsed}
+        inert={sidebarCollapsed ? true : undefined}
+      >
+        <div className="sidebar__header">
+          <Brand />
+          <button
+            type="button"
+            className="sidebar__collapse"
+            onClick={() => setSidebarCollapsed(true)}
+            aria-label="收起左侧选择栏"
+            aria-controls="primary-sidebar"
+            aria-expanded="true"
+            title="收起左侧选择栏"
+          >
+            <PanelLeftClose size={19} />
+          </button>
+        </div>
         <nav className="sidebar__nav" aria-label="主要导航">
           {navigation.map(({ to, label, icon: Icon, end }) => (
             <NavLink
@@ -72,6 +116,20 @@ export function AppLayout() {
           </p>
         </div>
       </aside>
+
+      {sidebarCollapsed && (
+        <button
+          type="button"
+          className="sidebar-reveal"
+          onClick={() => setSidebarCollapsed(false)}
+          aria-label="显示左侧选择栏"
+          aria-controls="primary-sidebar"
+          aria-expanded="false"
+          title="显示左侧选择栏"
+        >
+          <PanelLeftOpen size={20} />
+        </button>
+      )}
 
       <div className="mobile-topbar">
         <Brand />

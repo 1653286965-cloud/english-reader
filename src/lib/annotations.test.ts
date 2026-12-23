@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   clampAnnotationPoint,
   isPencilDrawingPointer,
+  shouldAppendPixelStrokePoint,
   shouldAppendStrokePoint
 } from './annotations'
 
@@ -30,6 +31,15 @@ describe('annotation input helpers', () => {
     ).toBe(false)
     expect(
       shouldAppendStrokePoint({ x: 0.2, y: 0.1 }, { x: 0.24, y: 0.16 })
+    ).toBe(true)
+  })
+
+  it('uses a pixel-distance threshold for article-wide strokes', () => {
+    expect(
+      shouldAppendPixelStrokePoint({ x: 100, y: 100 }, { x: 100.4, y: 100.3 })
+    ).toBe(false)
+    expect(
+      shouldAppendPixelStrokePoint({ x: 100, y: 100 }, { x: 101.2, y: 100.6 })
     ).toBe(true)
   })
 })

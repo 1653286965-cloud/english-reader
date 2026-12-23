@@ -39,7 +39,7 @@ import {
   AnnotationComposer,
   type AnnotationComposerTarget
 } from '../components/AnnotationComposer'
-import { AnnotationLayer } from '../components/AnnotationLayer'
+import { ArticleAnnotationLayer } from '../components/ArticleAnnotationLayer'
 import { NotesDrawer } from '../components/NotesDrawer'
 import { SpeechPlayer } from '../components/SpeechPlayer'
 import {
@@ -100,19 +100,6 @@ interface ReaderParagraphProps {
   activeGlobalIndex: number
   selectedOccurrence: string | null
   vocabularyWords: Set<string>
-  annotationEnabled: boolean
-  annotationTool: AnnotationDrawingTool
-  annotationColor: AnnotationColor
-  annotations: AnnotationRecord[]
-  onCreateStroke: (
-    paragraphIndex: number,
-    tool: AnnotationTool,
-    color: AnnotationColor,
-    points: AnnotationPoint[]
-  ) => void
-  onDeleteAnnotation: (annotation: AnnotationRecord) => void
-  onPlaceSticky: (paragraphIndex: number, x: number, y: number) => void
-  onOpenSticky: (annotation: StickyAnnotation) => void
   onWordClick: (selection: WordSelection) => void
   onPlayFrom: (globalIndex: number) => void
 }
@@ -130,14 +117,6 @@ function ReaderParagraph({
   activeGlobalIndex,
   selectedOccurrence,
   vocabularyWords,
-  annotationEnabled,
-  annotationTool,
-  annotationColor,
-  annotations,
-  onCreateStroke,
-  onDeleteAnnotation,
-  onPlaceSticky,
-  onOpenSticky,
   onWordClick,
   onPlayFrom
 }: ReaderParagraphProps) {
@@ -218,17 +197,6 @@ function ReaderParagraph({
               )
               })}
             </p>
-            <AnnotationLayer
-              paragraphIndex={paragraphIndex}
-              enabled={annotationEnabled}
-              tool={annotationTool}
-              color={annotationColor}
-              annotations={annotations}
-              onCreateStroke={onCreateStroke}
-              onDeleteAnnotation={onDeleteAnnotation}
-              onPlaceSticky={onPlaceSticky}
-              onOpenSticky={onOpenSticky}
-            />
           </div>
         </div>
       )}
@@ -554,6 +522,7 @@ export function ReaderPage() {
       type: 'stroke',
       tool,
       color,
+      coordinateSpace: 'article',
       points,
       createdAt: now,
       updatedAt: now
@@ -764,10 +733,13 @@ export function ReaderPage() {
             type="button"
             className={`reader-action ${annotationMode ? 'is-active' : ''}`}
             onClick={() => {
-              setAnnotationMode((current) => {
-                if (current) setAnnotationComposer(null)
-                return !current
-              })
+              if (annotationMode) {
+                setAnnotationMode(false)
+                setAnnotationComposer(null)
+                return
+              }
+              if (mode === 'translation') void changeMode('bilingual')
+              setAnnotationMode(true)
             }}
             aria-label="圈画标注"
             aria-pressed={annotationMode}
@@ -797,12 +769,12 @@ export function ReaderPage() {
               <button
                 type="button"
                 className={annotationTool === 'pen' ? 'is-active' : ''}
-                aria-label="圈画笔"
+                aria-label="自由涂画"
                 aria-pressed={annotationTool === 'pen'}
                 onClick={() => setAnnotationTool('pen')}
               >
                 <Pencil size={17} />
-                <span>圈画笔</span>
+                <span>自由涂画</span>
               </button>
               <button
                 type="button"
@@ -864,7 +836,7 @@ export function ReaderPage() {
 
             <span className="annotation-pencil-hint">
               <PenLine size={15} />
-              双指轻点撤销 · 三指轻点重做 · 仅 Apple Pencil 可画
+              全文连续涂画 · 双指撤销 · 三指重做 · 仅 Apple Pencil 落笔
             </span>
 
             <div className="annotation-toolbar__actions">
@@ -1038,6 +1010,30 @@ export function ReaderPage() {
         </header>
 
         <div className="reader-body">
+          <ArticleAnnotationLayer
+            layoutKey={`${article.id}:${mode}`}
+            enabled={annotationMode}
+            tool={annotationTool}
+            color={annotationColor}
+            annotations={annotations}
+            onCreateStroke={(index, tool, color, points) =>
+              void createStroke(index, tool, color, points)
+            }
+            onDeleteAnnotation={(annotation) =>
+              void removeAnnotation(annotation)
+            }
+            onPlaceSticky={(index, x, y) =>
+              setAnnotationComposer({ paragraphIndex: index, x, y })
+            }
+            onOpenSticky={(annotation) =>
+              setAnnotationComposer({
+                paragraphIndex: annotation.paragraphIndex,
+                x: annotation.x,
+                y: annotation.y,
+                existing: annotation
+              })
+            }
+          />
           {article.paragraphs.map((paragraph, paragraphIndex) => (
             <ReaderParagraph
               key={`${article.id}-${paragraphIndex}`}
@@ -1050,29 +1046,6 @@ export function ReaderPage() {
               activeGlobalIndex={speech.activeIndex}
               selectedOccurrence={selectedWord?.occurrenceKey ?? null}
               vocabularyWords={vocabularyWords}
-              annotationEnabled={annotationMode}
-              annotationTool={annotationTool}
-              annotationColor={annotationColor}
-              annotations={annotations.filter(
-                (annotation) => annotation.paragraphIndex === paragraphIndex
-              )}
-              onCreateStroke={(index, tool, color, points) =>
-                void createStroke(index, tool, color, points)
-              }
-              onDeleteAnnotation={(annotation) =>
-                void removeAnnotation(annotation)
-              }
-              onPlaceSticky={(index, x, y) =>
-                setAnnotationComposer({ paragraphIndex: index, x, y })
-              }
-              onOpenSticky={(annotation) =>
-                setAnnotationComposer({
-                  paragraphIndex: annotation.paragraphIndex,
-                  x: annotation.x,
-                  y: annotation.y,
-                  existing: annotation
-                })
-              }
               onWordClick={(selection) => {
                 if (!dictionaryIndex && !dictionaryLoading && !dictionaryAttempted) {
                   ensureDictionary()

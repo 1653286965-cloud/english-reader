@@ -132,6 +132,12 @@ export type AnnotationTool = 'pen' | 'marker' | 'circle'
 export interface AnnotationPoint {
   x: number
   y: number
+  /**
+   * Article-wide strokes are anchored to the paragraph text under each
+   * sampled point, so the ink follows reflow, sidebar changes and translated
+   * content being added between paragraphs.
+   */
+  anchorIndex?: number
 }
 
 export interface StrokeAnnotation {
@@ -141,6 +147,11 @@ export interface StrokeAnnotation {
   type: 'stroke'
   tool: AnnotationTool
   color: AnnotationColor
+  /**
+   * Omitted on older paragraph-local strokes. New strokes use one continuous
+   * article coordinate space and may cross paragraph and margin boundaries.
+   */
+  coordinateSpace?: 'article'
   points: AnnotationPoint[]
   createdAt: string
   updatedAt: string

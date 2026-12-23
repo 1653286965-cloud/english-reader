@@ -35,3 +35,11 @@ export function shouldAppendStrokePoint(
   const dy = next.y - previous.y
   return Math.hypot(dx, dy) >= 0.006
 }
+
+export function shouldAppendPixelStrokePoint(
+  previous: AnnotationPoint,
+  next: AnnotationPoint,
+  minDistance = 0.7
+): boolean {
+  return Math.hypot(next.x - previous.x, next.y - previous.y) >= minDistance
+}

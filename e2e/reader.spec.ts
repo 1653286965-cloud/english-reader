@@ -210,7 +210,7 @@ test('pasted personal article is saved locally and remains available in the offl
   await expect(page.getByText(title)).toBeVisible()
 })
 
-test('reader annotations support freehand circles, sticky text, persistence and normal lookup after closing', async ({
+test('Apple Pencil can draw one continuous article-wide stroke, use gestures, add sticky text and keep annotations after reload', async ({
   page
 }) => {
   await page.goto(`/#/read/${readableFullArticle.id}`)
@@ -220,39 +220,99 @@ test('reader annotations support freehand circles, sticky text, persistence and 
   const toolbar = page.getByRole('region', { name: '圈画与标注工具' })
   await expect(toolbar).toBeVisible()
 
-  const surface = page.locator('.annotation-surface').first()
-  await surface.scrollIntoViewIfNeeded()
-  const box = await surface.boundingBox()
-  expect(box).not.toBeNull()
+  const surface = page.locator('.article-annotation-surface')
+  await expect(surface).toBeVisible()
+  const firstText = page.locator('.reader-paragraph__text').first()
+  await firstText.scrollIntoViewIfNeeded()
 
   await page.evaluate(() => {
-    const svg = document.querySelector<SVGSVGElement>('.annotation-surface')!
-    const rect = svg.getBoundingClientRect()
-    const options = {
+    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
+    const text = document.querySelector<HTMLElement>('.reader-paragraph__text')!
+    const rect = text.getBoundingClientRect()
+    const common = {
       bubbles: true,
-      pointerId: 91,
+      composed: true,
+      pointerId: 81,
       pointerType: 'touch',
       clientX: rect.left + rect.width * 0.35,
       clientY: rect.top + rect.height * 0.35
     }
-    svg.dispatchEvent(new PointerEvent('pointerdown', options))
+    svg.dispatchEvent(new PointerEvent('pointerdown', common))
     svg.dispatchEvent(
       new PointerEvent('pointermove', {
-        ...options,
+        ...common,
         clientX: rect.left + rect.width * 0.65,
         clientY: rect.top + rect.height * 0.4
       })
     )
-    svg.dispatchEvent(new PointerEvent('pointerup', options))
+    svg.dispatchEvent(new PointerEvent('pointerup', common))
   })
   await expect(page.locator('.annotation-stroke')).toHaveCount(0)
 
-  await page.mouse.move(box!.x + box!.width * 0.18, box!.y + box!.height * 0.25)
-  await page.mouse.down()
-  await page.mouse.move(box!.x + box!.width * 0.42, box!.y + box!.height * 0.15, { steps: 4 })
-  await page.mouse.move(box!.x + box!.width * 0.72, box!.y + box!.height * 0.3, { steps: 4 })
-  await page.mouse.up()
+  await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
+    const start = document
+      .querySelector<HTMLElement>('[data-paragraph-index="0"] .reader-paragraph__text')!
+      .getBoundingClientRect()
+    const end = document
+      .querySelector<HTMLElement>('[data-paragraph-index="1"] .reader-paragraph__text')!
+      .getBoundingClientRect()
+    const points = [
+      { x: start.left + start.width * 0.12, y: start.top + start.height * 0.72 },
+      { x: start.left + start.width * 0.46, y: start.top + start.height * 0.86 },
+      { x: start.left + start.width * 0.82, y: start.top + start.height * 0.76 },
+      { x: (start.left + end.right) / 2, y: (start.bottom + end.top) / 2 },
+      { x: end.left + end.width * 0.2, y: end.top + end.height * 0.78 },
+      { x: end.left + end.width * 0.58, y: end.top + end.height * 0.42 },
+      { x: end.left + end.width * 0.86, y: end.top + end.height * 0.18 }
+    ]
+    const fire = (type: string, point: { x: number; y: number }, buttons: number) => {
+      svg.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          composed: true,
+          pointerId: 91,
+          pointerType: 'pen',
+          pointerIsPrimary: true,
+          buttons,
+          pressure: buttons ? 0.7 : 0,
+          clientX: point.x,
+          clientY: point.y
+        })
+      )
+    }
+    fire('pointerdown', points[0], 1)
+    for (const point of points.slice(1)) fire('pointermove', point, 1)
+    fire('pointerup', points.at(-1)!, 0)
+  })
   await expect(page.locator('.annotation-stroke')).toHaveCount(1)
+  await expect(page.locator('.annotation-stroke')).toHaveAttribute(
+    'data-coordinate-space',
+    'article'
+  )
+  const storedStroke = await page.evaluate(async () => {
+    const records = await new Promise<
+      Array<{
+        articleId: string
+        coordinateSpace?: string
+        points?: Array<{ anchorIndex?: number }>
+      }>
+    >((resolve, reject) => {
+      const request = indexedDB.open('english-reader')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const getAll = request.result
+          .transaction('annotations')
+          .objectStore('annotations')
+          .getAll()
+        getAll.onerror = () => reject(getAll.error)
+        getAll.onsuccess = () => resolve(getAll.result)
+      }
+    })
+    return records.findLast((record) => record.coordinateSpace === 'article')
+  })
+  expect(storedStroke?.coordinateSpace).toBe('article')
+  expect(new Set(storedStroke?.points?.map((point) => point.anchorIndex)).size).toBeGreaterThanOrEqual(2)
 
   await page.evaluate(() => {
     const tap = (fingers: number) => {
@@ -312,19 +372,56 @@ test('reader annotations support freehand circles, sticky text, persistence and 
   await expect(page.getByRole('status')).toContainText('已重做一步')
 
   await toolbar.getByRole('button', { name: '自动画圈' }).click()
-  await page.mouse.move(box!.x + box!.width * 0.22, box!.y + box!.height * 0.2)
-  await page.mouse.down()
-  await page.mouse.move(box!.x + box!.width * 0.72, box!.y + box!.height * 0.62, {
-    steps: 8
+  await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
+    const start = document
+      .querySelector<HTMLElement>('[data-paragraph-index="0"] .reader-paragraph__text')!
+      .getBoundingClientRect()
+    const end = document
+      .querySelector<HTMLElement>('[data-paragraph-index="1"] .reader-paragraph__text')!
+      .getBoundingClientRect()
+    const from = { x: start.left + start.width * 0.22, y: start.top + start.height * 0.22 }
+    const to = { x: end.left + end.width * 0.74, y: end.top + end.height * 0.62 }
+    svg.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 95,
+        pointerType: 'pen',
+        buttons: 1,
+        clientX: from.x,
+        clientY: from.y
+      })
+    )
+    svg.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 95,
+        pointerType: 'pen',
+        buttons: 1,
+        clientX: to.x,
+        clientY: to.y
+      })
+    )
+    svg.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 95,
+        pointerType: 'pen',
+        clientX: to.x,
+        clientY: to.y
+      })
+    )
   })
-  await page.mouse.up()
   await expect(page.locator('.annotation-stroke')).toHaveCount(2)
   await expect(page.locator('.annotation-stroke[data-tool="circle"]')).toHaveCount(1)
 
   await toolbar.getByRole('button', { name: '文字标注' }).click()
-  await surface.click({
-    position: { x: box!.width * 0.68, y: box!.height * 0.52 }
-  })
+  const stickyBox = await firstText.boundingBox()
+  expect(stickyBox).not.toBeNull()
+  await page.mouse.click(
+    stickyBox!.x + stickyBox!.width * 0.68,
+    stickyBox!.y + Math.min(stickyBox!.height * 0.5, 28)
+  )
   const composer = page.getByRole('dialog', { name: '添加阅读标注' })
   await expect(composer).toBeVisible()
   await composer.getByRole('textbox', { name: '标注内容' }).fill('这里的转折是全文关键，注意作者态度。')
@@ -347,6 +444,86 @@ test('reader annotations support freehand circles, sticky text, persistence and 
   await expect(page.locator('.annotation-stroke')).toHaveCount(2)
   await page.locator('.word-token').first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
+})
+
+test('paragraph-local strokes from the previous annotation format remain visible', async ({
+  page
+}) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: /在真实世界里/ })).toBeVisible()
+  await page.evaluate(async (articleId) => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('english-reader')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const transaction = request.result.transaction('annotations', 'readwrite')
+        transaction.objectStore('annotations').put({
+          id: 'legacy-paragraph-stroke',
+          articleId,
+          paragraphIndex: 0,
+          type: 'stroke',
+          tool: 'pen',
+          color: 'blue',
+          points: [
+            { x: 0.18, y: 0.72 },
+            { x: 0.5, y: 0.82 },
+            { x: 0.84, y: 0.68 }
+          ],
+          createdAt: '2026-12-22T03:30:00.000Z',
+          updatedAt: '2026-12-22T03:30:00.000Z'
+        })
+        transaction.oncomplete = () => resolve()
+        transaction.onerror = () => reject(transaction.error)
+      }
+    })
+  }, readableFullArticle.id)
+
+  await page.goto(`/#/read/${readableFullArticle.id}`)
+  await expect(page.getByRole('heading', { name: readableFullArticle.title })).toBeVisible()
+  const legacyStroke = page.locator('.annotation-stroke[data-coordinate-space="paragraph"]')
+  await expect(legacyStroke).toHaveCount(1)
+  await expect(legacyStroke.locator('.annotation-stroke__visible')).toBeVisible()
+})
+
+test('desktop left navigation can be hidden, revealed and remembers its state', async ({
+  page
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Only the desktop layout has the expandable left sidebar')
+  await page.setViewportSize({ width: 1180, height: 820 })
+  await page.goto('/')
+  const frame = page.locator('.app-frame')
+  const main = page.locator('.main-content')
+  const sidebar = page.locator('#primary-sidebar')
+  await expect(sidebar).toBeVisible()
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'false')
+  const expandedWidth = await main.evaluate((element) => element.getBoundingClientRect().width)
+
+  await page.getByRole('button', { name: '收起左侧选择栏' }).click()
+  await expect(frame).toHaveClass(/app-frame--sidebar-collapsed/)
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'true')
+  const reveal = page.getByRole('button', { name: '显示左侧选择栏' })
+  await expect(reveal).toBeVisible()
+  await expect.poll(async () => main.evaluate((element) => element.getBoundingClientRect().x)).toBe(0)
+  const collapsedWidth = await main.evaluate((element) => element.getBoundingClientRect().width)
+  expect(collapsedWidth).toBeGreaterThan(expandedWidth + 180)
+
+  await page.reload()
+  await expect(frame).toHaveClass(/app-frame--sidebar-collapsed/)
+  await expect(reveal).toBeVisible()
+
+  await page.goto(`/#/read/${readableFullArticle.id}`)
+  await expect(page.getByRole('heading', { name: readableFullArticle.title })).toBeVisible()
+  const revealBox = await reveal.boundingBox()
+  const backBox = await page.getByRole('button', { name: /返回/ }).boundingBox()
+  expect(revealBox).not.toBeNull()
+  expect(backBox).not.toBeNull()
+  expect(backBox!.x).toBeGreaterThan(revealBox!.x + revealBox!.width + 8)
+
+  await reveal.click()
+  await expect(frame).not.toHaveClass(/app-frame--sidebar-collapsed/)
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'false')
+  await expect(reveal).toHaveCount(0)
+  await expect.poll(async () => main.evaluate((element) => element.getBoundingClientRect().x)).toBe(236)
 })
 
 test('installed app shell and article library reopen after going offline', async ({
