@@ -58,10 +58,6 @@ interface PixelPoint {
   y: number
 }
 
-interface TouchPanState {
-  blocked: boolean
-}
-
 const EMPTY_LAYOUT: CanvasLayout = {
   width: 0,
   height: 0,
@@ -155,23 +151,15 @@ export function ArticleAnnotationLayer({
   const draftRef = useRef<AnnotationPoint[]>([])
   const lastPixelRef = useRef<PixelPoint | null>(null)
   const circleStartRef = useRef<PixelPoint | null>(null)
-  const activeTouchesRef = useRef(new Map<number, PixelPoint>())
-  const touchPanRef = useRef<TouchPanState | null>(null)
-  const savedScrollBehaviorRef = useRef<string | null>(null)
   const [layout, setLayout] = useState<CanvasLayout>(EMPTY_LAYOUT)
   const [draft, setDraft] = useState<AnnotationPoint[]>([])
   const [inputStatus, setInputStatus] = useState('')
 
   useEffect(() => {
-    if (!enabled) {
-      activeTouchesRef.current.clear()
-      touchPanRef.current = null
-      restoreSmoothScroll()
-    }
+    if (!enabled) return
+    document.documentElement.classList.remove('is-annotation-drawing')
     return () => {
-      activeTouchesRef.current.clear()
-      touchPanRef.current = null
-      restoreSmoothScroll()
+      document.documentElement.classList.remove('is-annotation-drawing')
     }
   }, [enabled])
 
@@ -180,18 +168,19 @@ export function ArticleAnnotationLayer({
       setInputStatus('')
       return
     }
-    const surface = surfaceRef.current
-    const blockNativeTouchScroll = (event: TouchEvent) => {
-      if (event.cancelable) event.preventDefault()
+    const blockScrollingWhileDrawing = (event: TouchEvent) => {
+      if (drawingRef.current && event.cancelable) event.preventDefault()
     }
-    document.documentElement.classList.add('is-annotation-drawing')
-    surface?.addEventListener('touchmove', blockNativeTouchScroll, {
-      passive: false
+    document.addEventListener('touchmove', blockScrollingWhileDrawing, {
+      passive: false,
+      capture: true
     })
-    setInputStatus('手写 v5 · 等待落笔')
+    setInputStatus('手写 v6 · 等待落笔')
     return () => {
       document.documentElement.classList.remove('is-annotation-drawing')
-      surface?.removeEventListener('touchmove', blockNativeTouchScroll)
+      document.removeEventListener('touchmove', blockScrollingWhileDrawing, {
+        capture: true
+      })
     }
   }, [enabled])
 
@@ -316,95 +305,14 @@ export function ArticleAnnotationLayer({
     return point ? { point, pixel } : null
   }
 
-  function suspendSmoothScroll() {
-    if (savedScrollBehaviorRef.current !== null) return
-    const root = document.documentElement
-    savedScrollBehaviorRef.current = root.style.scrollBehavior
-    root.style.scrollBehavior = 'auto'
-  }
-
-  function restoreSmoothScroll() {
-    if (savedScrollBehaviorRef.current === null) return
-    document.documentElement.style.scrollBehavior =
-      savedScrollBehaviorRef.current
-    savedScrollBehaviorRef.current = null
-  }
-
-  function clearTouchPan() {
-    activeTouchesRef.current.clear()
-    touchPanRef.current = null
-    restoreSmoothScroll()
-  }
-
-  function beginTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
-    // A resting palm must never move the page while the Pencil is drawing.
-    if (drawingRef.current) return
-    setInputStatus('手指滚动')
-    const touches = activeTouchesRef.current
-    touches.set(event.pointerId, {
-      x: event.clientX,
-      y: event.clientY
-    })
-    if (touches.size === 1) {
-      touchPanRef.current = { blocked: false }
-      suspendSmoothScroll()
-    } else if (touchPanRef.current) {
-      touchPanRef.current.blocked = true
-    }
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // Synthetic pointer events cannot always be captured.
-    }
-  }
-
-  function moveTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
-    const touches = activeTouchesRef.current
-    const previous = touches.get(event.pointerId)
-    if (!previous) return
-    touches.set(event.pointerId, {
-      x: event.clientX,
-      y: event.clientY
-    })
-    const pan = touchPanRef.current
-    if (
-      !pan ||
-      pan.blocked ||
-      touches.size !== 1 ||
-      drawingRef.current
-    ) {
-      return
-    }
-    const deltaY = previous.y - event.clientY
-    if (Math.abs(deltaY) < 0.01) return
-    event.preventDefault()
-    // The root's smooth scrolling is suspended for the whole touch gesture,
-    // so every pointer move maps to exactly the same immediate scroll delta.
-    window.scrollBy(0, deltaY)
-  }
-
-  function endTouchPan(event: ReactPointerEvent<SVGSVGElement>) {
-    const touches = activeTouchesRef.current
-    if (!touches.has(event.pointerId)) return
-    touches.delete(event.pointerId)
-    if (touches.size === 0) {
-      touchPanRef.current = null
-      restoreSmoothScroll()
-      setInputStatus('手指滚动完成')
-      return
-    }
-    if (touchPanRef.current) touchPanRef.current.blocked = true
-  }
-
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (!enabled) return
     if (event.pointerType === 'touch') {
-      beginTouchPan(event)
+      setInputStatus('手指原生滚动')
       return
     }
     if (!isPencilDrawingPointer(event.pointerType)) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
-    if (activeTouchesRef.current.size > 0) clearTouchPan()
     if (layout.paragraphs.length === 0 || layout.width <= 0 || layout.height <= 0) {
       return
     }
@@ -432,6 +340,7 @@ export function ArticleAnnotationLayer({
 
     event.preventDefault()
     setInputStatus(`落笔 · ${event.pointerType}`)
+    document.documentElement.classList.add('is-annotation-drawing')
     drawingRef.current = true
     pointerIdRef.current = event.pointerId
     draftRef.current = [sampled.point]
@@ -446,10 +355,7 @@ export function ArticleAnnotationLayer({
   }
 
   function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
-    if (event.pointerType === 'touch') {
-      moveTouchPan(event)
-      return
-    }
+    if (event.pointerType === 'touch') return
     if (!drawingRef.current || pointerIdRef.current !== event.pointerId) return
     event.preventDefault()
     const surfaceRect = event.currentTarget.getBoundingClientRect()
@@ -511,6 +417,7 @@ export function ArticleAnnotationLayer({
   }
 
   function resetDrawing() {
+    document.documentElement.classList.remove('is-annotation-drawing')
     drawingRef.current = false
     pointerIdRef.current = null
     draftRef.current = []
@@ -543,18 +450,12 @@ export function ArticleAnnotationLayer({
   }
 
   function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
-    if (event.pointerType === 'touch') {
-      endTouchPan(event)
-      return
-    }
+    if (event.pointerType === 'touch') return
     finishStroke(event)
   }
 
   function handlePointerCancel(event: ReactPointerEvent<SVGSVGElement>) {
-    if (event.pointerType === 'touch') {
-      endTouchPan(event)
-      return
-    }
+    if (event.pointerType === 'touch') return
     if (drawingRef.current) {
       setInputStatus(
         `系统取消 · ${event.pointerType} · ${draftRef.current.length} 点`
@@ -577,7 +478,7 @@ export function ArticleAnnotationLayer({
         ref={surfaceRef}
         className={`article-annotation-surface ${enabled ? 'is-enabled' : ''}`}
         data-tool={enabled ? tool : 'view'}
-        data-input-revision="v5"
+        data-input-revision="v6"
         viewBox={viewBox}
         preserveAspectRatio="none"
         aria-label="全文自由圈画区域"

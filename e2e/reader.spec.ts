@@ -222,83 +222,49 @@ test('Apple Pencil can draw one continuous article-wide stroke, use gestures, ad
 
   const surface = page.locator('.article-annotation-surface')
   await expect(surface).toBeVisible()
-  await expect(surface).toHaveCSS('touch-action', 'none')
-  await expect(surface).toHaveAttribute('data-input-revision', 'v5')
-  await expect(toolbar).toContainText('手写 v5')
+  await expect(surface).toHaveCSS('touch-action', 'pan-y')
+  await expect(surface).toHaveAttribute('data-input-revision', 'v6')
+  await expect(toolbar).toContainText('手写 v6')
   await expect(page.locator('.annotation-input-status')).toContainText('等待落笔')
-  await expect
-    .poll(async () =>
-      page.evaluate(() =>
-        document.documentElement.classList.contains('is-annotation-drawing')
-      )
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.classList.contains('is-annotation-drawing')
     )
-    .toBe(true)
+  ).toBe(false)
   const firstText = page.locator('.reader-paragraph__text').first()
   await firstText.scrollIntoViewIfNeeded()
 
-  await page.evaluate(() => {
-    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
-    const text = document.querySelector<HTMLElement>('.reader-paragraph__text')!
-    const rect = text.getBoundingClientRect()
-    const common = {
-      bubbles: true,
-      composed: true,
-      pointerId: 81,
-      pointerType: 'touch',
-      clientX: rect.left + rect.width * 0.35,
-      clientY: rect.top + rect.height * 0.35
-    }
-    svg.dispatchEvent(new PointerEvent('pointerdown', common))
-    svg.dispatchEvent(
-      new PointerEvent('pointermove', {
-        ...common,
-        clientX: rect.left + rect.width * 0.65,
-        clientY: rect.top + rect.height * 0.4
-      })
-    )
-    svg.dispatchEvent(new PointerEvent('pointerup', common))
-  })
-  await expect(page.locator('.annotation-stroke')).toHaveCount(0)
-
   const scrollBeforeTouchPan = await page.evaluate(() => window.scrollY)
-  await page.evaluate(() => {
-    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
-    const options = {
-      bubbles: true,
-      composed: true,
-      pointerId: 82,
-      pointerType: 'touch',
-      clientX: 180,
-      clientY: window.innerHeight - 110
-    }
-    svg.dispatchEvent(new PointerEvent('pointerdown', options))
-    svg.dispatchEvent(
-      new PointerEvent('pointermove', {
-        ...options,
-        clientY: window.innerHeight - 250
-      })
-    )
+  const touchClient = await page.context().newCDPSession(page)
+  await touchClient.send('Emulation.setTouchEmulationEnabled', {
+    enabled: true,
+    maxTouchPoints: 1
   })
-  await expect(page.locator('html')).toHaveAttribute('style', /scroll-behavior:\s*auto/)
+  const touchStart = await page.evaluate(() => ({
+    x: Math.round(window.innerWidth / 2),
+    y: Math.round(window.innerHeight - 160)
+  }))
+  await touchClient.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ ...touchStart, id: 1 }]
+  })
+  for (let step = 1; step <= 8; step += 1) {
+    await touchClient.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...touchStart, y: touchStart.y - step * 16, id: 1 }]
+    })
+    await page.waitForTimeout(16)
+  }
+  await touchClient.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: []
+  })
+  await page.waitForTimeout(240)
   await expect
     .poll(async () => page.evaluate(() => window.scrollY))
-    .toBeGreaterThan(scrollBeforeTouchPan + 80)
+    .toBeGreaterThan(scrollBeforeTouchPan + 60)
   await expect(page.locator('.annotation-stroke')).toHaveCount(0)
-  await page.evaluate(() => {
-    const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
-    svg.dispatchEvent(
-      new PointerEvent('pointerup', {
-        bubbles: true,
-        composed: true,
-        pointerId: 82,
-        pointerType: 'touch',
-        clientX: 180,
-        clientY: window.innerHeight - 250
-      })
-    )
-  })
-  await expect(page.locator('html')).not.toHaveAttribute('style', /scroll-behavior/)
-  await expect(page.locator('.annotation-input-status')).toContainText('手指滚动完成')
+  await expect(page.locator('.annotation-input-status')).toContainText('手指原生滚动')
 
   await page.evaluate(() => {
     const svg = document.querySelector<SVGSVGElement>('.article-annotation-surface')!
