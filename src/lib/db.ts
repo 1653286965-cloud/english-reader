@@ -186,9 +186,16 @@ export async function saveTranslation(record: TranslationRecord): Promise<void> 
   await database.put('translations', record)
 }
 
-export async function getTranslations(articleId: string): Promise<Record<number, string>> {
+export async function listTranslationRecords(
+  articleId: string
+): Promise<TranslationRecord[]> {
   const database = await getDatabase()
   const records = await database.getAllFromIndex('translations', 'by-article', articleId)
+  return records.sort((left, right) => left.paragraphIndex - right.paragraphIndex)
+}
+
+export async function getTranslations(articleId: string): Promise<Record<number, string>> {
+  const records = await listTranslationRecords(articleId)
   return Object.fromEntries(records.map((record) => [record.paragraphIndex, record.textZh]))
 }
 

@@ -140,6 +140,8 @@ export interface TranslationRecord {
   sourceHash: string
   textZh: string
   model: string
+  /** Translation prompt/style revision; absent on legacy cached translations. */
+  styleVersion?: string
   createdAt: string
 }
 

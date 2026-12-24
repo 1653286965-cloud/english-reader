@@ -10,6 +10,7 @@ import {
   listImportedArticles,
   listAnnotations,
   listNotes,
+  listTranslationRecords,
   listVocabulary,
   recordVocabularyLookup,
   resetDatabase,
@@ -80,6 +81,7 @@ describe('local IndexedDB storage', () => {
       sourceHash: 'hash-one',
       textZh: '一则用于本地存储的短篇测试文章。',
       model: 'deepseek-flash',
+      styleVersion: 'natural-zh-v2',
       createdAt: '2026-12-22T03:00:00.000Z'
     })
 
@@ -92,6 +94,12 @@ describe('local IndexedDB storage', () => {
     expect(await getTranslations(article.id)).toEqual({
       0: '一则用于本地存储的短篇测试文章。'
     })
+    expect(await listTranslationRecords(article.id)).toMatchObject([
+      {
+        paragraphIndex: 0,
+        styleVersion: 'natural-zh-v2'
+      }
+    ])
   })
 
   it('collects a word once and increments its lookup count without duplicating the entry', async () => {

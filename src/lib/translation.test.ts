@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Article, TranslationRecord } from '../types'
 import {
   RelayRequestError,
+  hasOutdatedTranslationStyle,
   hashText,
   requestContextExplanation,
   requestExtractedArticle,
   requestTranslationBatch,
+  TRANSLATION_STYLE_VERSION,
   translateMissingParagraphs
 } from './translation'
 
@@ -43,6 +45,19 @@ afterEach(() => {
 })
 
 describe('translation client', () => {
+  it('flags legacy and older-style cached translations for a natural-Chinese refresh', () => {
+    expect(hasOutdatedTranslationStyle([])).toBe(false)
+    expect(hasOutdatedTranslationStyle([{ styleVersion: undefined }])).toBe(true)
+    expect(hasOutdatedTranslationStyle([{ styleVersion: 'natural-zh-v1' }])).toBe(
+      true
+    )
+    expect(
+      hasOutdatedTranslationStyle([
+        { styleVersion: TRANSLATION_STYLE_VERSION }
+      ])
+    ).toBe(false)
+  })
+
   it('hashes identical text consistently and changes the hash when a paragraph changes', () => {
     expect(hashText('Shade reduces heat.')).toBe(hashText('Shade reduces heat.'))
     expect(hashText('Shade reduces heat.')).not.toBe(hashText('Shade reduces heat!'))
@@ -55,7 +70,8 @@ describe('translation client', () => {
         index: item.index,
         textZh: `译文：${item.text}`
       })),
-      model: 'deepseek-flash'
+      model: 'deepseek-flash',
+      styleVersion: TRANSLATION_STYLE_VERSION
     }))
 
     const result = await translateMissingParagraphs(
@@ -84,7 +100,8 @@ describe('translation client', () => {
     expect(saved[0]).toMatchObject({
       articleId: article.id,
       paragraphIndex: 1,
-      model: 'deepseek-flash'
+      model: 'deepseek-flash',
+      styleVersion: TRANSLATION_STYLE_VERSION
     })
   })
 
@@ -92,13 +109,15 @@ describe('translation client', () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body))
       expect(body.task).toBe('translate')
+      expect(body.translationStyle).toBe(TRANSLATION_STYLE_VERSION)
       expect(body.paragraphs).toEqual([{ index: 1, text: 'Shade reduces heat.' }])
       expect(new Headers(init?.headers).get('X-Access-Passcode')).toBe('study-pass')
       expect(String(init?.body)).not.toContain('study-pass')
       return new Response(
         JSON.stringify({
           translations: [{ index: 1, textZh: '树荫可以降低温度。' }],
-          model: 'deepseek-flash'
+          model: 'deepseek-flash',
+          styleVersion: TRANSLATION_STYLE_VERSION
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
@@ -119,7 +138,8 @@ describe('translation client', () => {
   it('can explicitly retranslate cached paragraphs when the reader asks for a fresh version', async () => {
     const request = vi.fn(async (batch: { index: number; text: string }[]) => ({
       translations: batch.map((item) => ({ index: item.index, textZh: `新译文：${item.text}` })),
-      model: 'deepseek-flash'
+      model: 'deepseek-flash',
+      styleVersion: TRANSLATION_STYLE_VERSION
     }))
     const result = await translateMissingParagraphs(
       article,

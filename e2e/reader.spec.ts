@@ -111,6 +111,48 @@ test('library explains source authority and filters by source type and region', 
   await expect(sourceCard).toContainText('机构所在地区：北美')
 })
 
+test('legacy literal translation cache is flagged for a natural-Chinese refresh', async ({
+  page
+}) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: /在真实世界里/ })).toBeVisible()
+  await page.evaluate(
+    async ({ articleId, paragraphs }) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('english-reader')
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const transaction = request.result.transaction(
+            'translations',
+            'readwrite'
+          )
+          paragraphs.forEach((text, paragraphIndex) => {
+            transaction.objectStore('translations').put({
+              articleId,
+              paragraphIndex,
+              sourceHash: `legacy-${paragraphIndex}`,
+              textZh: `旧版直译第 ${paragraphIndex + 1} 段。`,
+              model: 'deepseek-flash',
+              createdAt: '2026-12-22T03:00:00.000Z'
+            })
+          })
+          transaction.oncomplete = () => resolve()
+          transaction.onerror = () => reject(transaction.error)
+        }
+      })
+    },
+    {
+      articleId: readableFullArticle.id,
+      paragraphs: readableFullArticle.paragraphs
+    }
+  )
+
+  await page.goto(`/#/read/${readableFullArticle.id}`)
+  await page.getByRole('button', { name: '双语', exact: true }).click()
+  await expect(page.getByText('旧版直译可更新为自然中文')).toBeVisible()
+  await expect(page.getByRole('button', { name: '更新译文' })).toBeVisible()
+})
+
 test('reader supports dictionary lookup, notes, bilingual translation, speech and reload persistence', async ({
   page
 }) => {
@@ -129,7 +171,8 @@ test('reader supports dictionary lookup, notes, bilingual translation, speech an
             index: paragraph.index,
             textZh: `【参考译文】${paragraph.text.slice(0, 36)}`
           })),
-          model: 'deepseek-flash'
+          model: 'deepseek-flash',
+          styleVersion: 'natural-zh-v2'
         })
       })
       return

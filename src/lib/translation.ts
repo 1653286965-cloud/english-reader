@@ -18,6 +18,17 @@ export interface ParagraphInput {
 export interface TranslationBatchResponse {
   translations: Array<{ index: number; textZh: string }>
   model: string
+  styleVersion?: string
+}
+
+export const TRANSLATION_STYLE_VERSION = 'natural-zh-v2'
+
+export function hasOutdatedTranslationStyle(
+  records: Array<Pick<TranslationRecord, 'styleVersion'>>
+): boolean {
+  return records.some(
+    (record) => record.styleVersion !== TRANSLATION_STYLE_VERSION
+  )
 }
 
 export interface ExtractedArticleResult {
@@ -129,6 +140,7 @@ export function requestTranslationBatch(
     '/api/translate',
     {
       task: 'translate',
+      translationStyle: TRANSLATION_STYLE_VERSION,
       article: {
         id: article.id,
         title: article.title,
@@ -207,6 +219,7 @@ export async function translateMissingParagraphs(
         sourceHash: hashText(paragraph.text),
         textZh,
         model: response.model || 'deepseek-flash',
+        styleVersion: response.styleVersion || 'unversioned',
         createdAt: new Date().toISOString()
       })
     }

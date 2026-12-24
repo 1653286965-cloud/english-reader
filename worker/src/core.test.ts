@@ -5,6 +5,7 @@ import {
   normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
+  TRANSLATION_STYLE_VERSION,
   validateExplainPayload,
   validateTranslatePayload
 } from './core'
@@ -101,7 +102,7 @@ describe('worker URL safety', () => {
 })
 
 describe('DeepSeek Flash prompts', () => {
-  it('uses the fast flash model, JSON output and natural-translation constraints', () => {
+  it('uses the flash model, JSON output and explicit Chinese recasting rules', () => {
     const payload = buildDeepSeekPayload(
       'translate',
       {
@@ -119,8 +120,12 @@ describe('DeepSeek Flash prompts', () => {
     expect(payload.model).toBe('deepseek-flash')
     expect(payload.thinking).toEqual({ type: 'disabled' })
     expect(payload.response_format).toEqual({ type: 'json_object' })
-    expect(payload.messages[0].content).toContain('natural')
-    expect(payload.messages[0].content).toContain('Do not add or omit')
+    expect(TRANSLATION_STYLE_VERSION).toBe('natural-zh-v2')
+    expect(payload.messages[0].content).toContain('先判断谁做了什么')
+    expect(payload.messages[0].content).toContain('不要按英文原来的从句次序')
+    expect(payload.messages[0].content).toContain('三个节日停火')
+    expect(payload.messages[0].content).toContain('三轮节日停火')
+    expect(payload.messages[0].content).toContain('不要输出分析过程')
     expect(payload.messages[1].content).toContain('"index":3')
   })
 

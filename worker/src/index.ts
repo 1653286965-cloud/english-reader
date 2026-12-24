@@ -4,6 +4,7 @@ import {
   normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
+  TRANSLATION_STYLE_VERSION,
   validateExplainPayload,
   validateTranslatePayload,
   type ExplainPayload,
@@ -333,7 +334,8 @@ async function translate(
   const { data, model } = await callDeepSeek(env, 'translate', payload as never)
   return {
     translations: normalizedTranslations(data, payload.paragraphs),
-    model
+    model,
+    styleVersion: TRANSLATION_STYLE_VERSION
   }
 }
 

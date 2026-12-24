@@ -52,8 +52,8 @@ import { useSpeech } from '../hooks/useSpeech'
 import { useAnnotationGestures } from '../hooks/useAnnotationGestures'
 import {
   deleteAnnotation,
-  getTranslations,
   listAnnotations,
+  listTranslationRecords,
   saveAnnotation,
   saveProgress
 } from '../lib/db'
@@ -88,7 +88,10 @@ import {
   buildSpeechQueue
 } from '../lib/speech'
 import { splitSentences, tokenizeText } from '../lib/text'
-import { translateMissingParagraphs } from '../lib/translation'
+import {
+  hasOutdatedTranslationStyle,
+  translateMissingParagraphs
+} from '../lib/translation'
 import type {
   AnnotationColor,
   AnnotationPoint,
@@ -265,6 +268,7 @@ export function ReaderPage() {
     total: number
   } | null>(null)
   const [translationError, setTranslationError] = useState('')
+  const [translationStyleStale, setTranslationStyleStale] = useState(false)
   const [dictionaryIndex, setDictionaryIndex] = useState<DictionaryIndex | null>(null)
   const [dictionaryLoading, setDictionaryLoading] = useState(false)
   const [dictionaryAttempted, setDictionaryAttempted] = useState(false)
@@ -348,9 +352,15 @@ export function ReaderPage() {
   useEffect(() => {
     if (!article) return
     let cancelled = false
-    getTranslations(article.id)
-      .then((stored) => {
-        if (!cancelled) setTranslations(stored)
+    listTranslationRecords(article.id)
+      .then((records) => {
+        if (cancelled) return
+        setTranslations(
+          Object.fromEntries(
+            records.map((record) => [record.paragraphIndex, record.textZh])
+          )
+        )
+        setTranslationStyleStale(hasOutdatedTranslationStyle(records))
       })
       .catch(() => {
         if (!cancelled) showToast('读取已缓存译文失败')
@@ -371,6 +381,7 @@ export function ReaderPage() {
     setAnnotationHistoryCount(0)
     setAnnotationRedoCount(0)
     setTranslationError('')
+    setTranslationStyleStale(false)
     return () => {
       cancelled = true
     }
@@ -519,10 +530,20 @@ export function ReaderPage() {
         caught instanceof Error ? caught.message : '译文生成失败，请稍后重试。'
       )
     } finally {
-      const stored = await getTranslations(article.id)
-      setTranslations(stored)
-      setTranslationBusy(false)
-      setTranslationProgress(null)
+      try {
+        const records = await listTranslationRecords(article.id)
+        setTranslations(
+          Object.fromEntries(
+            records.map((record) => [record.paragraphIndex, record.textZh])
+          )
+        )
+        setTranslationStyleStale(hasOutdatedTranslationStyle(records))
+      } catch {
+        showToast('读取已缓存译文失败')
+      } finally {
+        setTranslationBusy(false)
+        setTranslationProgress(null)
+      }
     }
   }
 
@@ -1046,12 +1067,16 @@ export function ReaderPage() {
                   {translationBusy
                     ? `正在生成参考译文 ${translationProgress?.done ?? 0}/${translationProgress?.total ?? article.paragraphs.length}`
                     : translationComplete
-                      ? '参考译文已保存在本机'
+                      ? translationStyleStale
+                        ? '旧版直译可更新为自然中文'
+                        : '参考译文已保存在本机'
                       : '需要生成 DeepSeek 参考译文'}
                 </strong>
                 <p>
                   {translationComplete
-                    ? '译文按段缓存，之后离线也能查看。AI 译文用于理解与学习，不等同于出版方官方译本。'
+                    ? translationStyleStale
+                      ? '检测到早期版本生成的逐词直译。点击“更新译文”会按新版自然中文规则重新翻译并覆盖旧缓存。'
+                      : '新版译文按段缓存，之后离线也能查看。AI 译文用于理解与学习，不等同于出版方官方译本。'
                     : relayConfigured
                       ? `还有 ${missingTranslations} 段未翻译。只翻译缺少的段落，已缓存内容不会重复计费。`
                       : '请先前往设置填写 Cloudflare Worker 地址和访问口令；密钥不会保存在网页里。'}
@@ -1075,11 +1100,12 @@ export function ReaderPage() {
                 ) : translationComplete ? (
                   <button
                     type="button"
-                    className="button button--soft button--small"
+                    className={`button ${translationStyleStale ? 'button--primary' : 'button--soft'} button--small`}
                     disabled={translationBusy}
                     onClick={() => void generateTranslations(true)}
                   >
-                    <RefreshCw size={15} /> 重新翻译
+                    <RefreshCw size={15} />{' '}
+                    {translationStyleStale ? '更新译文' : '重新翻译'}
                   </button>
                 ) : (
                   <button
