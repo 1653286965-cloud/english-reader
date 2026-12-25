@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDeepSeekPayload,
   extractReadableArticle,
+  GRAMMAR_STYLE_VERSION,
+  normalizeGrammarAnalysis,
   normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
   TRANSLATION_STYLE_VERSION,
   validateExplainPayload,
+  validateGrammarPayload,
   validateTranslatePayload
 } from './core'
 
@@ -77,6 +80,36 @@ describe('worker request validation', () => {
       validateExplainPayload({ word: '', sentence: 'No word.', articleTitle: '' })
     ).toMatchObject({ ok: false })
   })
+
+  it('validates bounded grammar requests with adjacent context', () => {
+    expect(
+      validateGrammarPayload({
+        article: { id: 'a1', title: 'A changing world', source: 'Daily Source' },
+        sentence: 'Russia pounded Ukraine with missiles and drones.',
+        context: { previous: 'Earlier sentence.', next: 'Later sentence.' }
+      })
+    ).toMatchObject({
+      ok: true,
+      value: {
+        sentence: 'Russia pounded Ukraine with missiles and drones.',
+        context: { previous: 'Earlier sentence.', next: 'Later sentence.' }
+      }
+    })
+    expect(
+      validateGrammarPayload({
+        article: { title: 'Title' },
+        sentence: 'A'.repeat(1801),
+        context: { previous: '', next: '' }
+      })
+    ).toMatchObject({ ok: false })
+    expect(
+      validateGrammarPayload({
+        article: { title: 'Title' },
+        sentence: 'A sentence.',
+        context: { previous: 'B'.repeat(1801), next: '' }
+      })
+    ).toMatchObject({ ok: false })
+  })
 })
 
 describe('worker URL safety', () => {
@@ -102,6 +135,115 @@ describe('worker URL safety', () => {
 })
 
 describe('DeepSeek Flash prompts', () => {
+  it('requests a plain-Chinese grammar breakdown and strict source coverage', () => {
+    const payload = buildDeepSeekPayload(
+      'grammar',
+      {
+        article: { id: 'a1', title: 'A changing city', source: 'Daily Source' },
+        sentence: 'Russia pounded Ukraine with missiles and drones.',
+        context: { previous: '', next: '' }
+      },
+      'deepseek-flash'
+    ) as {
+      temperature: number
+      max_tokens: number
+      messages: Array<{ content: string }>
+    }
+    expect(GRAMMAR_STYLE_VERSION).toBe('grammar-zh-v1')
+    expect(payload.temperature).toBe(0.1)
+    expect(payload.max_tokens).toBe(3200)
+    expect(payload.messages[0].content).toContain('只分析给定的当前句')
+    expect(payload.messages[0].content).toContain('必须与当前句完全一致')
+    expect(payload.messages[0].content).toContain('省略句')
+    expect(payload.messages[0].content).toContain('ambiguities')
+  })
+
+  it('normalizes grammar segments that fully cover the source sentence', () => {
+    expect(
+      normalizeGrammarAnalysis(
+        {
+          gistZh: '俄罗斯用导弹和无人机袭击了乌克兰。',
+          skeleton: [
+            { label: '主语', text: 'Russia' },
+            { label: '谓语', text: 'pounded' },
+            { label: '宾语', text: 'Ukraine' }
+          ],
+          segments: [
+            { text: 'Russia', role: 'core', function: '主语' },
+            { text: ' pounded', role: 'core', function: '谓语' },
+            { text: ' Ukraine', role: 'core', function: '宾语' },
+            {
+              text: ' with missiles and drones',
+              role: 'modifier',
+              function: '方式状语'
+            },
+            { text: '.', role: 'core', function: '标点' }
+          ],
+          notes: [
+            {
+              title: '袭击手段',
+              quote: 'with missiles and drones',
+              explanationZh: '说明使用的武器。'
+            }
+          ],
+          ambiguities: []
+        },
+        'Russia pounded Ukraine with missiles and drones.'
+      )
+    ).toMatchObject({
+      gistZh: '俄罗斯用导弹和无人机袭击了乌克兰。',
+      segments: expect.arrayContaining([
+        expect.objectContaining({ role: 'modifier', function: '方式状语' })
+      ])
+    })
+  })
+
+  it('rejects grammar output with unknown roles or rewritten source text', () => {
+    const valid = {
+      gistZh: '俄罗斯袭击乌克兰。',
+      skeleton: [{ label: '主语', text: 'Russia' }],
+      segments: [
+        { text: 'Russia', role: 'core', function: '主语' },
+        { text: ' attacked Ukraine.', role: 'modifier', function: '谓语和宾语' }
+      ],
+      notes: [],
+      ambiguities: []
+    }
+    expect(() =>
+      normalizeGrammarAnalysis(valid, 'Russia attacked Ukraine.')
+    ).not.toThrow()
+    expect(() =>
+      normalizeGrammarAnalysis(
+        { ...valid, gistZh: '俄罗斯袭击了乌克兰。' },
+        'Russia attacked Ukraine.'
+      )
+    ).not.toThrow()
+    expect(() =>
+      normalizeGrammarAnalysis(
+        {
+          ...valid,
+          segments: [
+            { text: 'Russia', role: 'subject', function: '主语' },
+            { text: ' attacked Ukraine.', role: 'core', function: '谓语' }
+          ]
+        },
+        'Russia attacked Ukraine.'
+      )
+    ).toThrow(/未知角色/)
+    expect(() =>
+      normalizeGrammarAnalysis(
+        {
+          ...valid,
+          segments: [
+            { text: 'Russia', role: 'core', function: '主语' },
+            { text: ' attacked Ukraine!', role: 'core', function: '谓语' }
+          ]
+        },
+        'Russia attacked Ukraine.'
+      )
+    ).toThrow(/还原原句/)
+  })
+
   it('uses the flash model, JSON output and explicit Chinese recasting rules', () => {
     const payload = buildDeepSeekPayload(
       'translate',

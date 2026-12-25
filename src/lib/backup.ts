@@ -1,6 +1,6 @@
 import type { AnnotationRecord, BackupPayload } from '../types'
 
-export const BACKUP_SCHEMA_VERSION = 2 as const
+export const BACKUP_SCHEMA_VERSION = 3 as const
 
 export function createEmptyBackup(
   exportedAt = new Date().toISOString()
@@ -17,7 +17,8 @@ export function createEmptyBackup(
       lookups: [],
       notes: [],
       translations: [],
-      annotations: []
+      annotations: [],
+      grammarAnalyses: []
     }
   }
 }
@@ -32,7 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function validateBackup(raw: unknown): ValidationResult {
   if (!isRecord(raw)) return { ok: false, error: '备份文件格式不正确。' }
-  if (raw.schemaVersion !== 1 && raw.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+  if (![1, 2, BACKUP_SCHEMA_VERSION].includes(Number(raw.schemaVersion))) {
     return { ok: false, error: '备份版本不受支持，请使用当前版本导出的文件。' }
   }
   if (raw.app !== 'english-reader' || typeof raw.exportedAt !== 'string') {
@@ -186,6 +187,96 @@ export function validateBackup(raw: unknown): ValidationResult {
     }
   }
 
+  const rawGrammarAnalyses =
+    Number(raw.schemaVersion) < 3 ? [] : raw.data.grammarAnalyses
+  if (!Array.isArray(rawGrammarAnalyses)) {
+    return {
+      ok: false,
+      error: '备份中的语法解析缓存字段缺失或格式不正确。'
+    }
+  }
+  const grammarRoles = new Set(['core', 'modifier', 'logic'])
+  for (const record of rawGrammarAnalyses) {
+    if (!isRecord(record) || !isRecord(record.analysis)) {
+      return {
+        ok: false,
+        error: '备份中的语法解析缓存格式不正确。'
+      }
+    }
+    const fieldsValid = [
+      'cacheKey',
+      'articleId',
+      'sentence',
+      'contextHash',
+      'styleVersion',
+      'model',
+      'createdAt'
+    ].every(
+      (key) => typeof record[key] === 'string' && Boolean(String(record[key]).trim())
+    )
+    const analysis = record.analysis
+    const skeletonValid =
+      Array.isArray(analysis.skeleton) &&
+      analysis.skeleton.length >= 1 &&
+      analysis.skeleton.length <= 8 &&
+      analysis.skeleton.every(
+        (item) =>
+          isRecord(item) &&
+          typeof item.label === 'string' &&
+          Boolean(item.label.trim()) &&
+          typeof item.text === 'string' &&
+          Boolean(item.text.trim())
+      )
+    const segmentsValid =
+      Array.isArray(analysis.segments) &&
+      analysis.segments.length >= 1 &&
+      analysis.segments.every(
+        (item) =>
+          isRecord(item) &&
+          typeof item.text === 'string' &&
+          typeof item.function === 'string' &&
+          Boolean(item.function.trim()) &&
+          typeof item.role === 'string' &&
+          grammarRoles.has(item.role)
+      )
+    const notesValid =
+      Array.isArray(analysis.notes) &&
+      analysis.notes.length <= 6 &&
+      analysis.notes.every(
+        (item) =>
+          isRecord(item) &&
+          typeof item.title === 'string' &&
+          typeof item.quote === 'string' &&
+          typeof item.explanationZh === 'string'
+      )
+    const ambiguitiesValid =
+      Array.isArray(analysis.ambiguities) &&
+      analysis.ambiguities.length <= 3 &&
+      analysis.ambiguities.every((item) => typeof item === 'string')
+    const coversSentence =
+      segmentsValid &&
+      normalizeGrammarWhitespace(
+        (analysis.segments as Array<{ text: string }>)
+          .map((segment) => segment.text)
+          .join('')
+      ) === normalizeGrammarWhitespace(String(record.sentence))
+    if (
+      !fieldsValid ||
+      typeof analysis.gistZh !== 'string' ||
+      !analysis.gistZh.trim() ||
+      !skeletonValid ||
+      !segmentsValid ||
+      !notesValid ||
+      !ambiguitiesValid ||
+      !coversSentence
+    ) {
+      return {
+        ok: false,
+        error: '备份中的语法解析缓存格式不正确。'
+      }
+    }
+  }
+
   return {
     ok: true,
     backup: {
@@ -200,8 +291,14 @@ export function validateBackup(raw: unknown): ValidationResult {
         lookups: raw.data.lookups as BackupPayload['data']['lookups'],
         notes: raw.data.notes as BackupPayload['data']['notes'],
         translations: raw.data.translations as BackupPayload['data']['translations'],
-        annotations: rawAnnotations as AnnotationRecord[]
+        annotations: rawAnnotations as AnnotationRecord[],
+        grammarAnalyses:
+          rawGrammarAnalyses as BackupPayload['data']['grammarAnalyses']
       }
     }
   }
+}
+
+function normalizeGrammarWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
 }

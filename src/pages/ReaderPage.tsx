@@ -40,6 +40,7 @@ import {
   type AnnotationComposerTarget
 } from '../components/AnnotationComposer'
 import { ArticleAnnotationLayer } from '../components/ArticleAnnotationLayer'
+import { GrammarPanel } from '../components/GrammarPanel'
 import { NotesDrawer } from '../components/NotesDrawer'
 import { SpeechPlayer } from '../components/SpeechPlayer'
 import {
@@ -52,9 +53,11 @@ import { useSpeech } from '../hooks/useSpeech'
 import { useAnnotationGestures } from '../hooks/useAnnotationGestures'
 import {
   deleteAnnotation,
+  getGrammarAnalysis,
   listAnnotations,
   listTranslationRecords,
   saveAnnotation,
+  saveGrammarAnalysis,
   saveProgress
 } from '../lib/db'
 import {
@@ -70,6 +73,13 @@ import {
   loadDictionaryIndex,
   type DictionaryIndex
 } from '../lib/dictionary'
+import {
+  createGrammarCacheKey,
+  createGrammarContextHash,
+  GRAMMAR_STYLE_VERSION,
+  grammarRequestFromArticle,
+  requestGrammarAnalysis
+} from '../lib/grammar'
 import {
   getArticleLength,
   getLengthLabel
@@ -99,6 +109,7 @@ import type {
   AnnotationTool,
   Article,
   DisplayMode,
+  GrammarAnalysis,
   NoteAnchor,
   StickyAnnotation,
   StrokeAnnotation
@@ -113,9 +124,26 @@ interface ReaderParagraphProps {
   translation?: string
   activeGlobalIndex: number
   selectedOccurrence: string | null
+  grammarMode: boolean
+  activeGrammarIndex: number | null
   vocabularyWords: Set<string>
   onWordClick: (selection: WordSelection) => void
+  onGrammarSentence: (
+    globalSentenceIndex: number,
+    sentence: string,
+    paragraphIndex: number,
+    sentenceIndex: number
+  ) => void
   onPlayFrom: (globalIndex: number) => void
+}
+
+interface GrammarSelection {
+  globalSentenceIndex: number
+  paragraphIndex: number
+  sentenceIndex: number
+  sentence: string
+  previous: string
+  next: string
 }
 
 type AnnotationHistoryEntry =
@@ -142,8 +170,11 @@ function ReaderParagraph({
   translation,
   activeGlobalIndex,
   selectedOccurrence,
+  grammarMode,
+  activeGrammarIndex,
   vocabularyWords,
   onWordClick,
+  onGrammarSentence,
   onPlayFrom
 }: ReaderParagraphProps) {
   const sentences = useMemo(() => splitSentences(paragraph), [paragraph])
@@ -175,8 +206,41 @@ function ReaderParagraph({
               return (
                 <span
                   key={`${globalIndex}-${sentence.slice(0, 16)}`}
-                  className={`reader-sentence ${activeGlobalIndex === globalIndex ? 'is-speaking' : ''}`}
+                  className={`reader-sentence ${activeGlobalIndex === globalIndex ? 'is-speaking' : ''} ${grammarMode ? 'is-grammar-target' : ''} ${grammarMode && activeGrammarIndex === globalIndex ? 'is-grammar-active' : ''}`}
                   data-global-sentence={globalIndex}
+                  role={grammarMode ? 'button' : undefined}
+                  tabIndex={grammarMode ? 0 : undefined}
+                  aria-label={
+                    grammarMode
+                      ? `解析第 ${paragraphIndex + 1} 段第 ${sentenceIndex + 1} 句`
+                      : undefined
+                  }
+                  onClick={
+                    grammarMode
+                      ? () =>
+                          onGrammarSentence(
+                            globalIndex,
+                            sentence,
+                            paragraphIndex,
+                            sentenceIndex
+                          )
+                      : undefined
+                  }
+                  onKeyDown={
+                    grammarMode
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            onGrammarSentence(
+                              globalIndex,
+                              sentence,
+                              paragraphIndex,
+                              sentenceIndex
+                            )
+                          }
+                        }
+                      : undefined
+                  }
                 >
                   {tokens.map((token, tokenIndex) => {
                     if (token.kind === 'text') {
@@ -186,11 +250,20 @@ function ReaderParagraph({
                     return (
                       <span
                         key={`w-${tokenIndex}`}
-                        className={`word-token ${selectedOccurrence === occurrenceKey ? 'is-selected' : ''} ${vocabularyWords.has(token.normalized) ? 'is-vocabulary' : ''}`}
-                        role="button"
-                        tabIndex={0}
+                        className={`word-token ${selectedOccurrence === occurrenceKey ? 'is-selected' : ''} ${vocabularyWords.has(token.normalized) ? 'is-vocabulary' : ''} ${grammarMode ? 'is-grammar-mode' : ''}`}
+                        role={grammarMode ? undefined : 'button'}
+                        tabIndex={grammarMode ? -1 : 0}
                         onClick={(event) => {
                           event.stopPropagation()
+                          if (grammarMode) {
+                            onGrammarSentence(
+                              globalIndex,
+                              sentence,
+                              paragraphIndex,
+                              sentenceIndex
+                            )
+                            return
+                          }
                           onWordClick({
                             token,
                             paragraphIndex,
@@ -203,6 +276,15 @@ function ReaderParagraph({
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault()
+                            if (grammarMode) {
+                              onGrammarSentence(
+                                globalIndex,
+                                sentence,
+                                paragraphIndex,
+                                sentenceIndex
+                              )
+                              return
+                            }
                             onWordClick({
                               token,
                               paragraphIndex,
@@ -289,6 +371,16 @@ export function ReaderPage() {
   const [annotationRedoCount, setAnnotationRedoCount] = useState(0)
   const annotationHistoryRef = useRef<AnnotationHistoryEntry[]>([])
   const annotationRedoRef = useRef<AnnotationHistoryEntry[]>([])
+  const [grammarMode, setGrammarMode] = useState(false)
+  const [grammarSelection, setGrammarSelection] =
+    useState<GrammarSelection | null>(null)
+  const [grammarAnalysis, setGrammarAnalysis] =
+    useState<GrammarAnalysis | null>(null)
+  const [grammarLoading, setGrammarLoading] = useState(false)
+  const [grammarError, setGrammarError] = useState('')
+  const [grammarCached, setGrammarCached] = useState(false)
+  const grammarRequestIdRef = useRef(0)
+  const grammarLoadingKeyRef = useRef('')
   const [scrollPercent, setScrollPercent] = useState(0)
   const saveTimerRef = useRef<number | null>(null)
   const restoredArticleRef = useRef('')
@@ -380,6 +472,14 @@ export function ReaderPage() {
     annotationRedoRef.current = []
     setAnnotationHistoryCount(0)
     setAnnotationRedoCount(0)
+    grammarRequestIdRef.current += 1
+    grammarLoadingKeyRef.current = ''
+    setGrammarMode(false)
+    setGrammarSelection(null)
+    setGrammarAnalysis(null)
+    setGrammarLoading(false)
+    setGrammarError('')
+    setGrammarCached(false)
     setTranslationError('')
     setTranslationStyleStale(false)
     return () => {
@@ -499,6 +599,127 @@ export function ReaderPage() {
     },
     [ensureDictionary, updateSettings]
   )
+
+  function closeGrammarPanel() {
+    grammarRequestIdRef.current += 1
+    grammarLoadingKeyRef.current = ''
+    setGrammarSelection(null)
+    setGrammarAnalysis(null)
+    setGrammarLoading(false)
+    setGrammarError('')
+    setGrammarCached(false)
+  }
+
+  function toggleGrammarMode() {
+    if (grammarMode) {
+      setGrammarMode(false)
+      closeGrammarPanel()
+      return
+    }
+    if (settings.displayMode === 'translation') void changeMode('bilingual')
+    setGrammarMode(true)
+    setSelectedWord(null)
+    setAnnotationMode(false)
+    setAnnotationComposer(null)
+  }
+
+  async function loadGrammarAnalysis(
+    selection: GrammarSelection,
+    force = false
+  ) {
+    if (!article) return
+    const context = {
+      previous: selection.previous,
+      next: selection.next
+    }
+    const cacheKey = createGrammarCacheKey(
+      article.id,
+      selection.sentence,
+      context
+    )
+    if (!force && grammarLoadingKeyRef.current === cacheKey) return
+    const requestId = ++grammarRequestIdRef.current
+    setGrammarSelection(selection)
+    setGrammarAnalysis(null)
+    setGrammarError('')
+    setGrammarCached(false)
+    setGrammarLoading(false)
+
+    if (!force) {
+      try {
+        const cached = await getGrammarAnalysis(cacheKey)
+        if (requestId !== grammarRequestIdRef.current) return
+        if (
+          cached &&
+          cached.styleVersion === GRAMMAR_STYLE_VERSION &&
+          cached.sentence === selection.sentence
+        ) {
+          setGrammarAnalysis(cached.analysis)
+          setGrammarCached(true)
+          return
+        }
+      } catch {
+        // A cache read failure should not prevent a fresh analysis request.
+      }
+    }
+
+    if (!settings.workerUrl.trim() || !settings.accessPasscode.trim()) {
+      grammarLoadingKeyRef.current = ''
+      return
+    }
+
+    grammarLoadingKeyRef.current = cacheKey
+    setGrammarLoading(true)
+    try {
+      const response = await requestGrammarAnalysis(
+        settings,
+        grammarRequestFromArticle(article, selection.sentence, context)
+      )
+      const record = {
+        cacheKey,
+        articleId: article.id,
+        sentence: selection.sentence,
+        contextHash: createGrammarContextHash(selection.sentence, context),
+        styleVersion: GRAMMAR_STYLE_VERSION,
+        analysis: response.analysis,
+        model: response.model,
+        createdAt: new Date().toISOString()
+      }
+      await saveGrammarAnalysis(record)
+      if (requestId !== grammarRequestIdRef.current) return
+      setGrammarAnalysis(response.analysis)
+      setGrammarCached(false)
+    } catch (caught) {
+      if (requestId !== grammarRequestIdRef.current) return
+      setGrammarError(
+        caught instanceof Error
+          ? caught.message
+          : '语法解析暂时不可用，请稍后重试。'
+      )
+    } finally {
+      if (requestId === grammarRequestIdRef.current) {
+        setGrammarLoading(false)
+        grammarLoadingKeyRef.current = ''
+      }
+    }
+  }
+
+  function selectGrammarSentence(
+    globalSentenceIndex: number,
+    sentence: string,
+    paragraphIndex: number,
+    sentenceIndex: number
+  ) {
+    const selection: GrammarSelection = {
+      globalSentenceIndex,
+      paragraphIndex,
+      sentenceIndex,
+      sentence,
+      previous: queue[globalSentenceIndex - 1]?.text ?? '',
+      next: queue[globalSentenceIndex + 1]?.text ?? ''
+    }
+    void loadGrammarAnalysis(selection)
+  }
 
   async function generateTranslations(force = false) {
     if (!article) return
@@ -806,6 +1027,16 @@ export function ReaderPage() {
           </button>
           <button
             type="button"
+            className={`reader-action ${grammarMode ? 'is-active' : ''}`}
+            onClick={toggleGrammarMode}
+            aria-label="语法解析"
+            aria-pressed={grammarMode}
+          >
+            <Languages size={18} />
+            <span>语法</span>
+          </button>
+          <button
+            type="button"
             className={`reader-action ${annotationMode ? 'is-active' : ''}`}
             onClick={() => {
               if (annotationMode) {
@@ -814,6 +1045,8 @@ export function ReaderPage() {
                 return
               }
               if (mode === 'translation') void changeMode('bilingual')
+              setGrammarMode(false)
+              closeGrammarPanel()
               setAnnotationMode(true)
             }}
             aria-label="圈画标注"
@@ -1164,6 +1397,10 @@ export function ReaderPage() {
               translation={translations[paragraphIndex]}
               activeGlobalIndex={speech.activeIndex}
               selectedOccurrence={selectedWord?.occurrenceKey ?? null}
+              grammarMode={grammarMode}
+              activeGrammarIndex={
+                grammarSelection?.globalSentenceIndex ?? null
+              }
               vocabularyWords={vocabularyWords}
               onWordClick={(selection) => {
                 if (!dictionaryIndex && !dictionaryLoading && !dictionaryAttempted) {
@@ -1171,6 +1408,7 @@ export function ReaderPage() {
                 }
                 setSelectedWord(selection)
               }}
+              onGrammarSentence={selectGrammarSentence}
               onPlayFrom={speech.playFrom}
             />
           ))}
@@ -1265,6 +1503,19 @@ export function ReaderPage() {
         }
         onDelete={(annotation) => void deleteStickyAnnotation(annotation)}
       />
+
+      {grammarMode && grammarSelection && (
+        <GrammarPanel
+          sentence={grammarSelection.sentence}
+          analysis={grammarAnalysis}
+          loading={grammarLoading}
+          error={grammarError}
+          relayConfigured={relayConfigured}
+          cached={grammarCached}
+          onClose={closeGrammarPanel}
+          onRetry={() => void loadGrammarAnalysis(grammarSelection, true)}
+        />
+      )}
     </div>
   )
 }

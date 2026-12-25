@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Article, NoteRecord, ReaderSettings, VocabularyEntry } from '../types'
 import {
   exportLocalBackup,
+  getGrammarAnalysis,
   getProgress,
   getReaderSettings,
   getTranslations,
@@ -15,6 +16,7 @@ import {
   recordVocabularyLookup,
   resetDatabase,
   saveFavorite,
+  saveGrammarAnalysis,
   saveAnnotation,
   saveImportedArticle,
   saveNote,
@@ -100,6 +102,36 @@ describe('local IndexedDB storage', () => {
         styleVersion: 'natural-zh-v2'
       }
     ])
+  })
+
+  it('stores versioned grammar analyses and includes them in backups', async () => {
+    const record = {
+      cacheKey: 'grammar:grammar-zh-v1:abc',
+      articleId: article.id,
+      sentence: 'Russia attacked Ukraine.',
+      contextHash: 'abc',
+      styleVersion: 'grammar-zh-v1',
+      model: 'deepseek-flash',
+      createdAt: '2026-12-25T04:00:00.000Z',
+      analysis: {
+        gistZh: '俄罗斯袭击了乌克兰。',
+        skeleton: [{ label: '主干', text: 'Russia attacked Ukraine' }],
+        segments: [
+          {
+            text: 'Russia attacked Ukraine.',
+            role: 'core' as const,
+            function: '主谓宾'
+          }
+        ],
+        notes: [],
+        ambiguities: []
+      }
+    }
+    await saveGrammarAnalysis(record)
+    expect(await getGrammarAnalysis(record.cacheKey)).toEqual(record)
+    const backup = await exportLocalBackup('2026-12-25T04:01:00.000Z')
+    expect(backup.schemaVersion).toBe(3)
+    expect(backup.data.grammarAnalyses).toEqual([record])
   })
 
   it('collects a word once and increments its lookup count without duplicating the entry', async () => {

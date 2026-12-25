@@ -145,6 +145,27 @@ export interface TranslationRecord {
   createdAt: string
 }
 
+export type GrammarLayer = 'core' | 'modifier' | 'logic'
+
+export interface GrammarAnalysis {
+  gistZh: string
+  skeleton: Array<{ label: string; text: string }>
+  segments: Array<{ text: string; role: GrammarLayer; function: string }>
+  notes: Array<{ title: string; quote: string; explanationZh: string }>
+  ambiguities: string[]
+}
+
+export interface GrammarCacheRecord {
+  cacheKey: string
+  articleId: string
+  sentence: string
+  contextHash: string
+  styleVersion: string
+  analysis: GrammarAnalysis
+  model: string
+  createdAt: string
+}
+
 export type AnnotationColor = 'coral' | 'blue' | 'green' | 'amber'
 export type AnnotationTool = 'pen' | 'marker' | 'circle'
 
@@ -212,7 +233,7 @@ export interface ContextualExplanation {
 }
 
 export interface BackupPayload {
-  schemaVersion: 2
+  schemaVersion: 3
   app: 'english-reader'
   exportedAt: string
   data: {
@@ -224,6 +245,7 @@ export interface BackupPayload {
     notes: NoteRecord[]
     translations: TranslationRecord[]
     annotations: AnnotationRecord[]
+    grammarAnalyses: GrammarCacheRecord[]
   }
 }
 

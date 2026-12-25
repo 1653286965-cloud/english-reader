@@ -82,7 +82,7 @@ function assertRelayConfigured(config: RelayConfig): void {
   }
 }
 
-async function postRelay<T>(
+export async function postRelay<T>(
   config: RelayConfig,
   path: string,
   body: Record<string, unknown>,

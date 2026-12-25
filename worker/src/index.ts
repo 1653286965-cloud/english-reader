@@ -1,13 +1,17 @@
 import {
   buildDeepSeekPayload,
   extractReadableArticle,
+  GRAMMAR_STYLE_VERSION,
+  normalizeGrammarAnalysis,
   normalizeTranslationPayload,
   normalizePublicUrl,
   parseDeepSeekJson,
   TRANSLATION_STYLE_VERSION,
   validateExplainPayload,
+  validateGrammarPayload,
   validateTranslatePayload,
   type ExplainPayload,
+  type GrammarPayload,
   type TranslatePayload
 } from './core'
 
@@ -189,8 +193,13 @@ async function callDeepSeek(
 ): Promise<{ data: Record<string, unknown>; model: string }>
 async function callDeepSeek(
   env: Env,
-  kind: 'translate' | 'explain',
-  payload: TranslatePayload | ExplainPayload
+  kind: 'grammar',
+  payload: GrammarPayload
+): Promise<{ data: Record<string, unknown>; model: string }>
+async function callDeepSeek(
+  env: Env,
+  kind: 'translate' | 'explain' | 'grammar',
+  payload: TranslatePayload | ExplainPayload | GrammarPayload
 ): Promise<{ data: Record<string, unknown>; model: string }> {
   if (!env.DEEPSEEK_API_KEY) {
     throw new HttpError(503, 'Worker 尚未设置 DEEPSEEK_API_KEY Secret。')
@@ -367,6 +376,39 @@ async function explain(
   }
 }
 
+async function grammar(
+  rawBody: unknown,
+  request: Request,
+  env: Env
+): Promise<Record<string, unknown>> {
+  const validation = validateGrammarPayload(rawBody)
+  if (!validation.ok) throw new HttpError(400, validation.error)
+  const payload = validation.value
+  await consumeQuota(
+    request,
+    env,
+    payload.article.title.length +
+      payload.sentence.length +
+      payload.context.previous.length +
+      payload.context.next.length
+  )
+  const { data, model } = await callDeepSeek(env, 'grammar', payload)
+  let analysis
+  try {
+    analysis = normalizeGrammarAnalysis(data, payload.sentence)
+  } catch (error) {
+    throw new HttpError(
+      502,
+      error instanceof Error ? error.message : 'DeepSeek 返回的语法结构无法使用。'
+    )
+  }
+  return {
+    analysis,
+    model,
+    styleVersion: GRAMMAR_STYLE_VERSION
+  }
+}
+
 async function fetchPublicHtml(startUrl: string): Promise<{ html: string; finalUrl: string }> {
   let current = normalizePublicUrl(startUrl)
   for (let redirectCount = 0; redirectCount <= 4; redirectCount += 1) {
@@ -484,6 +526,8 @@ export default {
       let result: Record<string, unknown>
       if (url.pathname === '/api/translate') {
         result = await translate(rawBody, request, env)
+      } else if (url.pathname === '/api/grammar') {
+        result = await grammar(rawBody, request, env)
       } else if (url.pathname === '/api/explain') {
         result = await explain(rawBody, request, env)
       } else if (url.pathname === '/api/extract') {

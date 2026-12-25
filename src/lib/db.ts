@@ -4,6 +4,7 @@ import type {
   Article,
   BackupPayload,
   FavoriteRecord,
+  GrammarCacheRecord,
   NoteRecord,
   ReaderSettings,
   ReadingProgress,
@@ -14,7 +15,7 @@ import { createEmptyBackup, validateBackup } from './backup'
 import { normalizeWord } from './text'
 
 const DATABASE_NAME = 'english-reader'
-const DATABASE_VERSION = 2
+const DATABASE_VERSION = 3
 
 interface StoredSetting {
   key: string
@@ -55,6 +56,11 @@ interface EnglishReaderDB extends DBSchema {
   annotations: {
     key: string
     value: AnnotationRecord
+    indexes: { 'by-article': string }
+  }
+  grammarAnalyses: {
+    key: string
+    value: GrammarCacheRecord
     indexes: { 'by-article': string }
   }
   settings: {
@@ -100,6 +106,13 @@ export function getDatabase(): Promise<IDBPDatabase<EnglishReaderDB>> {
           })
           annotations.createIndex('by-article', 'articleId')
         }
+        if (oldVersion < 3) {
+          const grammarAnalyses = database.createObjectStore(
+            'grammarAnalyses',
+            { keyPath: 'cacheKey' }
+          )
+          grammarAnalyses.createIndex('by-article', 'articleId')
+        }
       }
     })
   }
@@ -129,7 +142,15 @@ export async function listImportedArticles(): Promise<Article[]> {
 export async function deleteImportedArticle(articleId: string): Promise<void> {
   const database = await getDatabase()
   const transaction = database.transaction(
-    ['articles', 'progress', 'favorites', 'notes', 'translations'],
+    [
+      'articles',
+      'progress',
+      'favorites',
+      'notes',
+      'translations',
+      'annotations',
+      'grammarAnalyses'
+    ],
     'readwrite'
   )
   await Promise.all([
@@ -137,6 +158,18 @@ export async function deleteImportedArticle(articleId: string): Promise<void> {
     transaction.objectStore('progress').delete(articleId),
     transaction.objectStore('favorites').delete(articleId),
     transaction.objectStore('notes').delete(articleId),
+    transaction.objectStore('annotations').index('by-article').openCursor(articleId).then(async (cursor) => {
+      while (cursor) {
+        await cursor.delete()
+        cursor = await cursor.continue()
+      }
+    }),
+    transaction.objectStore('grammarAnalyses').index('by-article').openCursor(articleId).then(async (cursor) => {
+      while (cursor) {
+        await cursor.delete()
+        cursor = await cursor.continue()
+      }
+    }),
     transaction.objectStore('translations').index('by-article').openCursor(articleId).then(async (cursor) => {
       while (cursor) {
         await cursor.delete()
@@ -303,6 +336,20 @@ export async function deleteAnnotation(id: string): Promise<void> {
   await database.delete('annotations', id)
 }
 
+export async function saveGrammarAnalysis(
+  record: GrammarCacheRecord
+): Promise<void> {
+  const database = await getDatabase()
+  await database.put('grammarAnalyses', record)
+}
+
+export async function getGrammarAnalysis(
+  cacheKey: string
+): Promise<GrammarCacheRecord | undefined> {
+  const database = await getDatabase()
+  return database.get('grammarAnalyses', cacheKey)
+}
+
 export async function getReaderSettings(): Promise<ReaderSettings> {
   const database = await getDatabase()
   const stored = await database.get('settings', 'reader')
@@ -318,7 +365,7 @@ export async function exportLocalBackup(
   exportedAt = new Date().toISOString()
 ): Promise<BackupPayload> {
   const database = await getDatabase()
-  const [articles, progress, favorites, vocabulary, lookups, notes, translations, annotations] =
+  const [articles, progress, favorites, vocabulary, lookups, notes, translations, annotations, grammarAnalyses] =
     await Promise.all([
       database.getAll('articles'),
       database.getAll('progress'),
@@ -327,7 +374,8 @@ export async function exportLocalBackup(
       database.getAll('lookups'),
       database.getAll('notes'),
       database.getAll('translations'),
-      database.getAll('annotations')
+      database.getAll('annotations'),
+      database.getAll('grammarAnalyses')
     ])
 
   return {
@@ -340,7 +388,8 @@ export async function exportLocalBackup(
       lookups,
       notes,
       translations,
-      annotations
+      annotations,
+      grammarAnalyses
     }
   }
 }
@@ -359,7 +408,8 @@ export async function importLocalBackup(raw: unknown): Promise<BackupPayload> {
     'lookups',
     'notes',
     'translations',
-    'annotations'
+    'annotations',
+    'grammarAnalyses'
   ] as const
   const transaction = database.transaction(dataStores, 'readwrite')
 
@@ -377,6 +427,9 @@ export async function importLocalBackup(raw: unknown): Promise<BackupPayload> {
   }
   for (const item of data.annotations) {
     await transaction.objectStore('annotations').put(item)
+  }
+  for (const item of data.grammarAnalyses) {
+    await transaction.objectStore('grammarAnalyses').put(item)
   }
   await transaction.done
 

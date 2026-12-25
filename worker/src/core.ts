@@ -14,6 +14,29 @@ export interface ExplainPayload {
   articleTitle: string
 }
 
+export interface GrammarPayload {
+  article: {
+    id?: string
+    title: string
+    source?: string
+  }
+  sentence: string
+  context: {
+    previous: string
+    next: string
+  }
+}
+
+export type GrammarLayer = 'core' | 'modifier' | 'logic'
+
+export interface GrammarAnalysis {
+  gistZh: string
+  skeleton: Array<{ label: string; text: string }>
+  segments: Array<{ text: string; role: GrammarLayer; function: string }>
+  notes: Array<{ title: string; quote: string; explanationZh: string }>
+  ambiguities: string[]
+}
+
 export type ValidationResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: string }
@@ -86,6 +109,56 @@ export function validateExplainPayload(raw: unknown): ValidationResult<ExplainPa
     return { ok: false, error: '语境句子缺失或过长。' }
   }
   return { ok: true, value: { word, sentence, articleTitle } }
+}
+
+export function validateGrammarPayload(raw: unknown): ValidationResult<GrammarPayload> {
+  if (
+    !isRecord(raw) ||
+    !isRecord(raw.article) ||
+    !isRecord(raw.context)
+  ) {
+    return { ok: false, error: '语法解析请求格式不正确。' }
+  }
+  const title =
+    typeof raw.article.title === 'string' ? raw.article.title.trim() : ''
+  const sentence =
+    typeof raw.sentence === 'string' ? raw.sentence.trim() : ''
+  const previous =
+    typeof raw.context.previous === 'string'
+      ? raw.context.previous.trim()
+      : ''
+  const next =
+    typeof raw.context.next === 'string' ? raw.context.next.trim() : ''
+  if (!title || title.length > 320) {
+    return { ok: false, error: '文章标题缺失或过长。' }
+  }
+  if (!sentence || sentence.length > 1800) {
+    return { ok: false, error: '待解析句子缺失或超过 1800 字符。' }
+  }
+  if (previous.length > 1800 || next.length > 1800) {
+    return { ok: false, error: '语法上下文超过 1800 字符。' }
+  }
+  if (title.length + sentence.length + previous.length + next.length > 5000) {
+    return { ok: false, error: '语法解析请求超过 5000 字符。' }
+  }
+  return {
+    ok: true,
+    value: {
+      article: {
+        id:
+          typeof raw.article.id === 'string'
+            ? raw.article.id.slice(0, 200)
+            : undefined,
+        title,
+        source:
+          typeof raw.article.source === 'string'
+            ? raw.article.source.slice(0, 160)
+            : undefined
+      },
+      sentence,
+      context: { previous, next }
+    }
+  }
 }
 
 function isPrivateIpv4(hostname: string): boolean {
@@ -192,6 +265,29 @@ Return strict JSON only with this shape:
 {"word":"...","contextualMeaning":"简洁自然的中文语境义","partOfSpeech":"词性（可中文或英文缩写）","collocation":"有用搭配，若无则为空字符串","explanation":"一两句中文说明为何这样理解","example":"一个简短自然的英文例句"}
 Do not include Markdown fences or extra commentary.`
 
+export const GRAMMAR_STYLE_VERSION = 'grammar-zh-v1'
+
+const GRAMMAR_SYSTEM_PROMPT = `你是耐心、准确的英语句法老师，为一位已经能阅读多数外刊、但不是语法研究者的中文读者解析英语句子。解释必须服务于“看懂这句话”，不要堆砌考试术语，也不要把它变成语法选择题。
+
+只分析给定的当前句，并用文章标题、前一句和后一句辅助判断指代、时态与逻辑关系。不要总结整篇文章，不要添加原文没有的事实。
+
+内部按以下顺序分析，只输出最终 JSON：
+1. 先判断当前句在讲什么，并用自然中文写一句 gistZh。它是帮助理解的中文直解，不必逐词对应。
+2. 找到句子主干：主语、谓语、宾语或表语。新闻标题、导语和无动词短语可能是省略句，此时可补出语法位置，但 label 必须注明“省略”，不能把补出的内容冒充原文事实。
+3. 把原句按连续片段切开。每个片段明确属于 core（主干核心）、modifier（定语、状语、同位语等修饰）或 logic（连接词、从句引导词等逻辑标记）。同一片段可以是一个词、短语或从句。segments 的 text 按顺序拼回后必须与当前句完全一致，只能使用原文，不得纠正拼写、改标点、省略或改写。
+4. 用 notes 解释真正影响理解的成分：它修饰谁、补充什么信息、造成什么时间/原因/结果/转折/条件关系。可以出现“定语从句”“现在分词”等名称，但必须同时用平白中文说明它在本句中的实际作用。最多 6 条。
+5. 被动语态施事者不明时不得补出施事者。确实存在两种合理解析时才填写 ambiguities，每条说明另一种理解及判断依据；最多 3 条。没有歧义必须返回空数组。
+
+返回严格 JSON，不要 Markdown 代码块，不要额外文字，结构如下：
+{
+  "gistZh": "一句自然中文直解",
+  "skeleton": [{"label":"主语","text":"原文片段或标明省略的语法成分"}],
+  "segments": [{"text":"原文连续片段","role":"core","function":"主语"}],
+  "notes": [{"title":"时间范围","quote":"原文片段","explanationZh":"平白解释"}],
+  "ambiguities": []
+}
+skeleton 至少 1 项、最多 8 项；segments 至少 1 项。role 只能是 core、modifier、logic。`
+
 export function buildDeepSeekPayload(
   kind: 'translate',
   payload: TranslatePayload,
@@ -203,32 +299,39 @@ export function buildDeepSeekPayload(
   model?: string
 ): Record<string, unknown>
 export function buildDeepSeekPayload(
-  kind: 'translate' | 'explain',
-  payload: TranslatePayload | ExplainPayload,
+  kind: 'grammar',
+  payload: GrammarPayload,
   model?: string
 ): Record<string, unknown>
 export function buildDeepSeekPayload(
-  kind: 'translate' | 'explain',
-  payload: TranslatePayload | ExplainPayload,
+  kind: 'translate' | 'explain' | 'grammar',
+  payload: TranslatePayload | ExplainPayload | GrammarPayload,
+  model?: string
+): Record<string, unknown>
+export function buildDeepSeekPayload(
+  kind: 'translate' | 'explain' | 'grammar',
+  payload: TranslatePayload | ExplainPayload | GrammarPayload,
   model = 'deepseek-flash'
 ): Record<string, unknown> {
-  const isTranslate = kind === 'translate'
-  const userContent = isTranslate
-    ? JSON.stringify(payload)
-    : JSON.stringify(payload)
+  const systemPrompt =
+    kind === 'translate'
+      ? TRANSLATION_SYSTEM_PROMPT
+      : kind === 'grammar'
+        ? GRAMMAR_SYSTEM_PROMPT
+        : EXPLANATION_SYSTEM_PROMPT
   return {
     model,
     messages: [
       {
         role: 'system',
-        content: isTranslate ? TRANSLATION_SYSTEM_PROMPT : EXPLANATION_SYSTEM_PROMPT
+        content: systemPrompt
       },
-      { role: 'user', content: userContent }
+      { role: 'user', content: JSON.stringify(payload) }
     ],
     response_format: { type: 'json_object' },
     thinking: { type: 'disabled' },
-    temperature: 0.2,
-    max_tokens: isTranslate ? 6000 : 900,
+    temperature: kind === 'grammar' ? 0.1 : 0.2,
+    max_tokens: kind === 'translate' ? 6000 : kind === 'grammar' ? 3200 : 900,
     stream: false
   }
 }
@@ -291,6 +394,97 @@ export function normalizeTranslationPayload(
     else missingIndexes.push(paragraph.index)
   }
   return { translations, missingIndexes }
+}
+
+function normalizedSentenceText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+export function normalizeGrammarAnalysis(
+  data: Record<string, unknown>,
+  sentence: string
+): GrammarAnalysis {
+  const gistZh =
+    typeof data.gistZh === 'string' ? data.gistZh.trim() : ''
+  if (!gistZh || gistZh.length > 1200) {
+    throw new Error('语法解析没有返回有效的 gistZh。')
+  }
+  if (
+    !Array.isArray(data.skeleton) ||
+    data.skeleton.length < 1 ||
+    data.skeleton.length > 8
+  ) {
+    throw new Error('语法解析的 skeleton 数量不正确。')
+  }
+  const skeleton = data.skeleton.map((item) => {
+    if (!isRecord(item)) throw new Error('语法主干项格式不正确。')
+    const label = typeof item.label === 'string' ? item.label.trim() : ''
+    const text = typeof item.text === 'string' ? item.text.trim() : ''
+    if (!label || label.length > 40 || !text || text.length > 240) {
+      throw new Error('语法主干项缺少 label 或 text。')
+    }
+    return { label, text }
+  })
+  if (
+    !Array.isArray(data.segments) ||
+    data.segments.length < 1 ||
+    data.segments.length > 100
+  ) {
+    throw new Error('语法解析的 segments 数量不正确。')
+  }
+  const roles = new Set<GrammarLayer>(['core', 'modifier', 'logic'])
+  const segments = data.segments.map((item) => {
+    if (!isRecord(item)) throw new Error('语法片段格式不正确。')
+    const text = typeof item.text === 'string' ? item.text : ''
+    const role =
+      typeof item.role === 'string' && roles.has(item.role as GrammarLayer)
+        ? (item.role as GrammarLayer)
+        : null
+    const functionName =
+      typeof item.function === 'string' ? item.function.trim() : ''
+    if (!text || text.length > 1800 || !role || !functionName || functionName.length > 120) {
+      throw new Error('语法片段包含未知角色或空说明。')
+    }
+    return { text, role, function: functionName }
+  })
+  if (
+    normalizedSentenceText(segments.map((segment) => segment.text).join('')) !==
+    normalizedSentenceText(sentence)
+  ) {
+    throw new Error('语法片段无法按顺序完整还原原句。')
+  }
+  if (!Array.isArray(data.notes) || data.notes.length > 6) {
+    throw new Error('语法解析的 notes 数量不正确。')
+  }
+  const notes = data.notes.map((item) => {
+    if (!isRecord(item)) throw new Error('语法说明格式不正确。')
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    const quote = typeof item.quote === 'string' ? item.quote.trim() : ''
+    const explanationZh =
+      typeof item.explanationZh === 'string' ? item.explanationZh.trim() : ''
+    if (
+      !title ||
+      title.length > 80 ||
+      !quote ||
+      quote.length > 360 ||
+      !explanationZh ||
+      explanationZh.length > 700
+    ) {
+      throw new Error('语法说明缺少标题、引用或解释。')
+    }
+    return { title, quote, explanationZh }
+  })
+  const rawAmbiguities = data.ambiguities ?? []
+  if (!Array.isArray(rawAmbiguities) || rawAmbiguities.length > 3) {
+    throw new Error('语法解析的 ambiguities 数量不正确。')
+  }
+  const ambiguities = rawAmbiguities.map((item) => {
+    if (typeof item !== 'string' || !item.trim() || item.length > 500) {
+      throw new Error('语法歧义说明格式不正确。')
+    }
+    return item.trim()
+  })
+  return { gistZh, skeleton, segments, notes, ambiguities }
 }
 
 const NAMED_ENTITIES: Record<string, string> = {

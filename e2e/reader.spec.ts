@@ -153,6 +153,86 @@ test('legacy literal translation cache is flagged for a natural-Chinese refresh'
   await expect(page.getByRole('button', { name: '更新译文' })).toBeVisible()
 })
 
+test('grammar mode explains a sentence, expands source segments and reuses its local cache', async ({
+  page
+}) => {
+  let grammarRequests = 0
+  await page.route('https://relay.example.test/api/grammar', async (route) => {
+    grammarRequests += 1
+    const body = route.request().postDataJSON() as { sentence?: string }
+    const sentence = body.sentence ?? ''
+    const splitAt = sentence.indexOf(' ')
+    const segments =
+      splitAt > 0
+        ? [
+            { text: sentence.slice(0, splitAt), role: 'core', function: '主语' },
+            { text: sentence.slice(splitAt), role: 'modifier', function: '修饰说明' }
+          ]
+        : [{ text: sentence, role: 'core', function: '主干' }]
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        analysis: {
+          gistZh: '这句英文在说明一个核心事件。',
+          skeleton: [{ label: '句子主干', text: sentence }],
+          segments,
+          notes: [
+            {
+              title: '修饰部分',
+              quote: segments.at(-1)?.text ?? sentence,
+              explanationZh: '它补充说明主干事件的时间或方式。'
+            }
+          ],
+          ambiguities: ['另一种理解需要结合前后句判断。']
+        },
+        model: 'deepseek-flash',
+        styleVersion: 'grammar-zh-v1'
+      })
+    })
+  })
+
+  await page.goto('/#/settings')
+  await page.getByPlaceholder(/workers\.dev/).fill('https://relay.example.test')
+  await page.getByPlaceholder(/本人访问口令/).fill('test-passcode')
+  await page.getByRole('button', { name: '保存翻译服务设置' }).click()
+  await page.goto(`/#/read/${readableFullArticle.id}`)
+  await expect(page.getByRole('heading', { name: readableFullArticle.title })).toBeVisible()
+
+  await page.getByRole('button', { name: '语法解析', exact: true }).click()
+  const sentence = page.locator('.reader-sentence').first()
+  await sentence.click()
+  const panel = page.getByRole('dialog', { name: '语法解析' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.grammar-skeleton')).toContainText('句子主干')
+  await expect(panel.locator('.grammar-gist')).toContainText('核心事件')
+  await expect(panel.locator('.grammar-details')).toHaveCount(0)
+
+  await panel.getByRole('button', { name: '展开详解' }).click()
+  await expect(panel.locator('.grammar-details')).toBeVisible()
+  await expect(panel.locator('.grammar-segment[data-layer="core"]')).toBeVisible()
+  await expect(panel.locator('.grammar-segment[data-layer="modifier"]')).toBeVisible()
+  await expect(panel).toContainText('它补充说明主干事件的时间或方式')
+  await expect(panel).toContainText('另一种理解需要结合前后句判断')
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth
+  )
+  expect(overflow).toBeLessThanOrEqual(1)
+
+  await panel.getByRole('button', { name: '关闭语法解析面板' }).click()
+  await expect(panel).toHaveCount(0)
+  await sentence.click()
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('本机缓存')
+  await expect.poll(() => grammarRequests).toBe(1)
+
+  await panel.getByRole('button', { name: '关闭语法解析面板' }).click()
+  await page.getByRole('button', { name: '语法解析', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await page.locator('.word-token').first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+})
+
 test('reader supports dictionary lookup, notes, bilingual translation, speech and reload persistence', async ({
   page
 }) => {
@@ -161,6 +241,7 @@ test('reader supports dictionary lookup, notes, bilingual translation, speech an
       task: string
       paragraphs?: Array<{ index: number; text: string }>
       word?: string
+      sentence?: string
     }
     if (route.request().url().endsWith('/api/translate')) {
       await route.fulfill({
@@ -173,6 +254,47 @@ test('reader supports dictionary lookup, notes, bilingual translation, speech an
           })),
           model: 'deepseek-flash',
           styleVersion: 'natural-zh-v2'
+        })
+      })
+      return
+    }
+    if (route.request().url().endsWith('/api/grammar')) {
+      const sentence = body.sentence ?? ''
+      const splitAt = sentence.indexOf(' ')
+      const segments =
+        splitAt > 0
+          ? [
+              {
+                text: sentence.slice(0, splitAt),
+                role: 'core',
+                function: '主语'
+              },
+              {
+                text: sentence.slice(splitAt),
+                role: 'modifier',
+                function: '展开说明事件'
+              }
+            ]
+          : [{ text: sentence, role: 'core', function: '整句主干' }]
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          analysis: {
+            gistZh: '这是一句用于测试的平实中文直解。',
+            skeleton: [{ label: '句子主干', text: sentence }],
+            segments,
+            notes: [
+              {
+                title: '修饰关系',
+                quote: segments.at(-1)?.text ?? sentence,
+                explanationZh: '后半部分补充说明核心事件。'
+              }
+            ],
+            ambiguities: ['另一种理解需要结合上下文判断。']
+          },
+          model: 'deepseek-flash',
+          styleVersion: 'grammar-zh-v1'
         })
       })
       return

@@ -9,9 +9,10 @@ describe('versioned backups', () => {
   it('accepts a complete current backup including reading annotations', () => {
     const backup = createEmptyBackup('2026-12-22T08:00:00.000Z')
 
-    expect(backup.schemaVersion).toBe(2)
+    expect(backup.schemaVersion).toBe(3)
     expect(backup.schemaVersion).toBe(BACKUP_SCHEMA_VERSION)
     expect(backup.data.annotations).toEqual([])
+    expect(backup.data.grammarAnalyses).toEqual([])
     expect(validateBackup(backup)).toEqual({ ok: true, backup })
   })
 
@@ -26,8 +27,24 @@ describe('versioned backups', () => {
     expect(validateBackup(legacy)).toMatchObject({
       ok: true,
       backup: {
-        schemaVersion: 2,
-        data: { annotations: [] }
+        schemaVersion: 3,
+        data: { annotations: [], grammarAnalyses: [] }
+      }
+    })
+  })
+
+  it('migrates a v2 backup by adding an empty grammar cache', () => {
+    const legacy = createEmptyBackup('2026-12-22T08:00:00.000Z') as unknown as {
+      schemaVersion: number
+      data: Record<string, unknown>
+    }
+    legacy.schemaVersion = 2
+    delete legacy.data.grammarAnalyses
+    expect(validateBackup(legacy)).toMatchObject({
+      ok: true,
+      backup: {
+        schemaVersion: 3,
+        data: { grammarAnalyses: [] }
       }
     })
   })
@@ -136,6 +153,61 @@ describe('versioned backups', () => {
     expect(validateBackup(backup)).toMatchObject({
       ok: false,
       error: expect.stringContaining('圈画笔迹')
+    })
+  })
+
+  it('round-trips a validated grammar analysis cache', () => {
+    const backup = createEmptyBackup()
+    backup.data.grammarAnalyses.push({
+      cacheKey: 'grammar:grammar-zh-v1:abc',
+      articleId: 'a1',
+      sentence: 'Russia attacked Ukraine.',
+      contextHash: 'abc',
+      styleVersion: 'grammar-zh-v1',
+      model: 'deepseek-flash',
+      createdAt: '2026-12-25T04:00:00.000Z',
+      analysis: {
+        gistZh: '俄罗斯袭击了乌克兰。',
+        skeleton: [
+          { label: '主语', text: 'Russia' },
+          { label: '谓语', text: 'attacked' },
+          { label: '宾语', text: 'Ukraine' }
+        ],
+        segments: [
+          { text: 'Russia', role: 'core', function: '主语' },
+          { text: ' attacked Ukraine.', role: 'core', function: '谓语和宾语' }
+        ],
+        notes: [],
+        ambiguities: []
+      }
+    })
+    expect(validateBackup(backup)).toEqual({ ok: true, backup })
+  })
+
+  it('rejects grammar cache whose segments rewrite the source sentence', () => {
+    const backup = createEmptyBackup()
+    backup.data.grammarAnalyses.push({
+      cacheKey: 'grammar:bad',
+      articleId: 'a1',
+      sentence: 'Russia attacked Ukraine.',
+      contextHash: 'abc',
+      styleVersion: 'grammar-zh-v1',
+      model: 'deepseek-flash',
+      createdAt: '2026-12-25T04:00:00.000Z',
+      analysis: {
+        gistZh: '俄罗斯袭击乌克兰。',
+        skeleton: [{ label: '主语', text: 'Russia' }],
+        segments: [
+          { text: 'Russia', role: 'core', function: '主语' },
+          { text: ' attacked Kyiv.', role: 'core', function: '谓语' }
+        ],
+        notes: [],
+        ambiguities: []
+      }
+    })
+    expect(validateBackup(backup)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('语法解析')
     })
   })
 })
